@@ -41,3 +41,18 @@ scripts/*
 
 # Private backend checkout staging while repository access is being restored.
 /.cnmcp-server-v2/
+
+# Local plans, prototypes, and assistant workspace state.
+/design/
+/docs/
+.workbuddy/
+.codex/
+.agents/
+.claude/
+.cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.swp
+*.swo
+*~

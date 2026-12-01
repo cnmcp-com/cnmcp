@@ -29,6 +29,5 @@ npm run deploy
 - `apps/web/src/`：路由数据、页面入口、浏览器 hydration、Worker 与样式。
 - `apps/web/lib/`：同源接口、OAuth 跳转和导航。
 - `packages/contracts/`：内容类型、资源类型及接口约定。
-- `docs/deployment.md`：部署与回滚。
 
 分类以社区后端的完整基线为准。主题类型与节点分离；资源有一个主节点，可有补充节点。未分类历史资源保留详情链接，在 CMS 继续整理后进入新目录。
