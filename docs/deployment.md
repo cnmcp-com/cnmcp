@@ -1,59 +1,60 @@
-# CNMCP 2.0 在 Cloudflare 上发布
+# CNMCP 3.0 部署
 
-生产包含两个 Worker。 `cnmcp-web` 负责 Next.js 页面和同源 API 转发，通过 `COMMUNITY` Service Binding 调用 `cnmcp-server-v2`。只有后端绑定 `cnmcp-community` D1。
+生产使用四个 Worker：
 
-## 1. 后端与种子
+| Worker | 职责 |
+| --- | --- |
+| cnmcp-web | React SSR 页面、内容哈希静态资源、同源 API 与 OAuth 转发 |
+| cnmcp-server-v2 | 社区业务、GitHub 登录、资料同步、通知；名称保留以维持现有服务绑定 |
+| cnmcp-cms | 独立后台认证与内容管理，admin.cnmcp.com |
+| cnmcp-content-mcp | 固定密钥鉴权的内容 MCP，mcp.cnmcp.com/mcp |
 
-先在目标 Cloudflare 账户验证 Wrangler 登录。进入私有 `cnmcp-server` 仓库：
+社区库为 `cnmcp-community-v3`，后台认证库沿用 `cnmcp-cms-auth`。站点域名为 https://www.cnmcp.com。公开访问域名不改变。
+
+## 数据库
+
+`cnmcp-server/migrations/community/0001_schema.sql` 与 `0002_taxonomy.sql` 是完整新库基线，只能应用到新空库。不能在旧版生产库上重放。新库自带 8/40 分类，不带演示账号、主题或互动。
+
+本次重建保留旧库作为回滚来源，账号与运营固定密钥按必要字段在同账户内定向复制，密钥值不导出。GitHub 身份关联保留；临时 OAuth 状态与会话不复制，切换后需要重新登录。
+
+新库已记录两条 D1 迁移账目。后续 `npm run db:remote` 不会重放基线。发布工作流直接采用仓库内的新版数据库绑定；需要更换数据库时显式运行配置脚本，该脚本拒绝已退役数据库。
+
+## 检查与发布顺序
+
+后端仓库：
 
 ```sh
 npm ci
 npm test
-npx wrangler whoami
-npx wrangler d1 create cnmcp-community
-node scripts/configure-d1.mjs <新库的数据库-ID>
+python3 tests/test_schema.py
 npm run build
+npm run cms:build
+npm run mcp:build
 npm run db:remote
 npm run deploy
+npm run cms:deploy
+npm run mcp:deploy
 ```
 
-如果数据库已创建，使用它的 ID。配置脚本拒绝旧版两个数据库 ID。生产工作流接受同一个 ID，读取 `CNMCP_COMMUNITY_D1_ID`。
-
-迁移完成后核对六个领域、100 条资源和每个首批领域 25 条：
-
-```sh
-npx wrangler d1 execute DB --remote --command "SELECT d.id,count(rd.resource_id) AS resources FROM domains d LEFT JOIN resource_domains rd ON rd.domain_id=d.id GROUP BY d.id ORDER BY d.sort_order;"
-```
-
-### 配置 GitHub 登录
-
-1. 打开 [GitHub OAuth Apps](https://github.com/settings/developers)，选择 **New OAuth App**。
-2. 设置 **Application name** 为 `CNMCP`，**Homepage URL** 为 `https://www.cnmcp.com`。在 **Redirect URIs** 下的 **Redirect URI** 输入框填入 `https://www.cnmcp.com/auth/github/callback`，保持 **Allow wildcard matching** 未勾选，然后点击 **Register application**。
-3. 注册后复制 **Client ID**，选择 **Generate a new client secret** 并保存生成的值。
-4. 在 [Cloudflare 控制台](https://dash.cloudflare.com/)打开 **Workers & Pages → cnmcp-server-v2 → Settings → Variables and Secrets → Add**，以 **Secret** 类型分别添加 `GITHUB_CLIENT_ID` 和 `GITHUB_CLIENT_SECRET`，然后选择 **Deploy**。后端 `SITE_ORIGIN` 使用 `https://www.cnmcp.com`。
-5. 打开 [CNMCP 登录入口](https://www.cnmcp.com/auth/github/start)，确认跳转到 GitHub。授权后返回 CNMCP，打开工作台确认会话有效。
-
-GitHub 资料同步使用可选的 `GITHUB_TOKEN`，OAuth 登录使用上面两项凭据。
-
-## 2. 网站与切流
-
-进入公开 `cnmcp` 仓库：
+前端仓库：
 
 ```sh
 npm ci
 npm test
 npm run deploy
-node scripts/smoke-deployment.mjs https://<网站-Worker-预览地址>
-```
-
-先验证预览可读、健康接口返回 2.0、资源分页显示真实种子。然后在 Cloudflare 中将 `www.cnmcp.com` 绑定至 `cnmcp-web`，根据现有域名配置移除旧 Pages 的冲突绑定。正式域名验证：
-
-```sh
 node scripts/smoke-deployment.mjs https://www.cnmcp.com
 ```
 
-在正式域名实际执行 GitHub 登录、发布、工作台和退出。GitHub Actions 可分别手动运行后台和网站的发布工作流。两个仓库使用各自生产环境中的 `CLOUDFLARE_ACCOUNT_ID` 与 `CLOUDFLARE_API_TOKEN`。
+现有 GitHub OAuth App 和 Workers Secrets 继续使用，回调为 `https://www.cnmcp.com/auth/github/callback`。部署须保留社区 Worker 的 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET` 以及其它现有 Secret。CMS 的认证数据库、密码散列和权限不重置，MCP 密钥不重新签发。
 
-## 3. 退役旧部署
+CLI 无法联网时，可以用 Cloudflare API 上传同一构建产物。上传 metadata 的 `main_module` 指向构建文件，配置与仓库 Wrangler 文件一致，更新旧 Worker 时用 `keep_bindings: ["secret_text"]` 保留 Secrets。CMS 构建会把本地 AdminLTE CSS 一同打包，不依赖外部 CDN。
 
-确认正式域名已切流且两个旧 D1 均无其他使用方后，停用公开旧版 `cnmcp-api`、移除 `api.cnmcp.com` 与 `cms.cnmcp.com` 的旧路由。确认新版网站与 Worker 都只绑定新 D1 后，删除原版 `cnmcp` 和 `cnmcp-server` D1。这一步会永久清除旧表与数据。最后重新跑正式域名检查。
+## 验证
+
+检查 `/health` 返回版本 3.0、领域数 8；分类接口返回 40 个节点。验证领域/节点页、资源筛选、讨论与资源详情、搜索、两类草稿、发布、登录返回、CMS 和 MCP。所有 Star 趋势使用已观测数据。
+
+已确认分类的历史资源进入新目录，未分类记录在 CMS 保留且原详情链接继续有效。不要用模拟互动填补空节点。
+
+## 回滚
+
+先确定本次切换后是否已有新写入。Worker 版本回滚不会恢复数据库。需要回滚整站时，同时恢复上一版本社区 Worker 及旧社区库绑定，再恢复前端、CMS 和 MCP 对应版本；保留切换后的新库供核对新写入。不要删除旧库或直接把新版基线应用到旧库。

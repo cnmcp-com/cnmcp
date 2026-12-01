@@ -1,10 +1,9 @@
 {
-  "name": "cnmcp-web",
-  "main": ".open-next/worker.js",
-  "compatibility_date": "2026-11-18",
-  "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": true,
-  "assets": {"directory": ".open-next/assets", "binding": "ASSETS"},
-  "services": [{"binding": "COMMUNITY", "service": "cnmcp-server-v2"}],
-  "observability": {"enabled": true}
+ "name":"cnmcp-web",
+ "main":"dist/worker.mjs",
+ "compatibility_date":"2026-11-18",
+ "compatibility_flags":["nodejs_compat"],
+ "workers_dev":true,
+ "services":[{"binding":"COMMUNITY","service":"cnmcp-server-v2"}],
+ "observability":{"enabled":true}
 }

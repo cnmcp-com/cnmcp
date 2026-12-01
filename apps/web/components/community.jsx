@@ -1,162 +1,66 @@
-'use client';
-
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { queryPath } from '@cnmcp/contracts';
-import { api, readLocal, writeLocal } from '../lib/client.mjs';
-import { loginPath } from '../lib/login.mjs';
-import { CommunityContext, Markdown, nameOf, Panel, scopePath } from './shared.jsx';
-import { Browse, Guide, Search } from './browse.jsx';
-import { Detail } from './detail.jsx';
-import { MemberPage, Notifications, Publish, PublishResource, Settings } from './member.jsx';
-import { Overview, OverviewHeader } from './overview.jsx';
-
-const historyKey = 'cnmcp:v2:history';
-const themeKey = 'cnmcp:v2:theme';
-
-function useRecentVisit(section, data, domain) {
-  const [items, setItems] = useState([]);
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter, usePathname } from "../lib/navigation.jsx";
+import { api } from "../lib/client.mjs";
+import { loginPath } from "../lib/login.mjs";
+import { CommunityContext, Link, Icon, Avatar, domainIcons, domainFor, nameOf, nodesFor, queryPath, useRemote, Alert } from "./shared.jsx";
+import { Explore, Directory, Lists, SearchPage, Guide } from "./explore.jsx";
+import { Detail } from "./details.jsx";
+import { Publish } from "./publish.jsx";
+import { MemberPage, Notifications, Settings } from "./member.jsx";
+function Sidebar({ taxonomy, section, domain, node, open, onClose, member, login }) {
+  const [expanded, setExpanded] = useState(domain || "agents");
   useEffect(() => {
-    let saved = readLocal(historyKey, []);
-    if (!Array.isArray(saved)) saved = [];
-    saved = saved.filter(item => item && typeof item.id === 'string' && /^[\w-]{1,100}$/.test(item.id)
-      && ['topic','resource'].includes(item.kind));
-    if (data && ['topic','resource'].includes(section)) {
-      saved = [{ id: data.id, kind: section, domain },
-        ...saved.filter(item => item.id !== data.id || item.kind !== section)].slice(0, 20);
-      writeLocal(historyKey, saved);
-    }
-    const controller = new AbortController();
-    (async () => {
-      const latest = [];
-      for (let i = 0; i < saved.length && latest.length < 5 && !controller.signal.aborted; i += 5) {
-        const verified = await Promise.all(saved.slice(i, i + 5).map(async entry => {
-          try {
-            const item = await api('/' + entry.kind + 's/' + entry.id, { signal: controller.signal });
-            return { ...entry, title: item.title || item.name };
-          } catch (error) { return error.status === 404 || controller.signal.aborted ? null : { ...entry, unavailable: true }; }
-        }));
-        latest.push(...verified.filter(Boolean));
+    if (domain) setExpanded(domain);
+  }, [domain]);
+  return <><button className={"drawer-shade" + (open ? " open" : "")} aria-label="关闭导航" onClick={onClose} /><aside className={"sidebar" + (open ? " open" : "")} aria-label="领域与节点"><div className="sidebar-scroll"><Link className="mobile-search-entry" href="/search" onClick={onClose}><Icon name="search" />搜索方案、资源与讨论</Link><Link className={"side-home" + (section === "home" ? " current" : "")} href="/" onClick={onClose}><Icon name="home" />发现首页</Link><nav className="domain-tree">{taxonomy.domains.map((d) => <div key={d.id} className="domain-group"><div className={"domain-row" + (expanded === d.id ? " expanded" : "")}><Link href={"/domain/" + d.id} onClick={onClose}><Icon name={domainIcons[d.id]} />{d.name}</Link><button aria-label={(expanded === d.id ? "\u6536\u8D77" : "\u5C55\u5F00") + d.name} aria-expanded={expanded === d.id} onClick={() => setExpanded(expanded === d.id ? "" : d.id)}><Icon name="down" size={13} style={{ transform: expanded === d.id ? "rotate(180deg)" : "none" }} /></button></div>{expanded === d.id && <div className="node-list">{nodesFor(taxonomy, d.id).map((n) => <Link key={n.id} href={"/node/" + n.id} onClick={onClose} className={node === n.id ? "current" : ""} aria-current={node === n.id ? "page" : void 0}><span className="node-dot" />{n.name}</Link>)}</div>}</div>)}</nav><div className="sidebar-links"><Link href="/domains" onClick={onClose}><Icon name="grid" size={15} />全部领域与节点</Link><Link href="/me?tab=bookmarks" onClick={onClose}><Icon name="bookmark" size={15} />我的收藏</Link></div></div><footer className="sidebar-foot"><Link href="/guide">社区指南</Link>·<Link href="/me?tab=drafts">我的草稿</Link>·<Link href={member ? "/me" : login}>{member ? "\u6211\u7684\u5185\u5BB9" : "\u767B\u5F55 / \u6CE8\u518C"}</Link><small>CNMCP · 让实践连接起来</small></footer></aside></>;
+}
+function Community({ section, id, params, taxonomy, data }) {
+  const router = useRouter(), pathname = usePathname();
+  const me = useRemote("/me");
+  const member = me.data;
+  const [menu, setMenu] = useState(false), [notice, setNotice] = useState("");
+  const node = section === "node" ? id : data?.node_id || params.node || "";
+  const domain = section === "domain" ? id : data?.domain_id || data?.domain || params.domain || domainFor(taxonomy, node) || "";
+  useEffect(() => {
+    setMenu(false);
+  }, [pathname]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(""), 3500);
+    return () => clearTimeout(t);
+  }, [notice]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = member?.theme_preference || "light";
+  }, [member?.theme_preference]);
+  const login = loginPath(queryPath(pathname, params));
+  function requireLogin() {
+    if (!member) {
+      if (me.loading) {
+        setNotice("\u6B63\u5728\u786E\u8BA4\u767B\u5F55\u72B6\u6001\uFF0C\u8BF7\u7A0D\u5019\u3002");
+        return false;
       }
-      if (!controller.signal.aborted) setItems(latest.slice(0, 5));
-    })();
-    return () => controller.abort();
-  }, [section, data?.id, domain]);
-  return [items, () => { writeLocal(historyKey, []); setItems([]); }];
-}
-
-function Sidebar({ member, domain, sidebar, history, clearHistory, login, overview }) {
-  const hot = sidebar?.todayHot ?? [];
-  const waiting = sidebar?.waitingCount ?? 0;
-  return <aside className={'sidebar' + (overview ? ' overview-sidebar' : '')} aria-label="社区侧栏">
-    {overview && <Panel className="overview-contribute" title="参与社区">
-      <div className="overview-contribute-links">
-        <a href={scopePath('publish-resource', { domain })}><span><strong>推荐开源项目</strong><small>分享你用过的项目和用途。</small></span><span aria-hidden="true">→</span></a>
-        <a href="/guide"><span><strong>社区指南</strong><small>了解怎样发帖和引用资源。</small></span><span aria-hidden="true">→</span></a>
-      </div>
-    </Panel>}
-    {(!overview || member) && <Panel className="welcome-panel">
-      <strong>{member ? member.display_name : 'CNMCP 开源社区'}</strong>
-      {member ? <>
-        <div className="account-stats">{[['bookmarks','收藏',member.bookmark_count],['followed-topics','关注',member.followed_topic_count],
-          ['topics','主题',member.my_topic_count]].map(([tab, name, count]) => <a key={tab} href={queryPath('/me', { tab })}>
-            <strong>{count}</strong><span>{name}</span></a>)}</div>
-        <div className="sidebar-inline"><a href="/notifications">通知{member.unread_count ? ' · ' + member.unread_count : ''}</a>
-          <a href="/settings">设置</a></div>
-      </> : <><p className="welcome-copy">交流制作经验，发现可以动手尝试的开源资源。</p>
-        <a className="button" href={login}>使用 GitHub 登录</a><a className="guide-link" href="/guide">社区指南</a></>}
-    </Panel>}
-    {(!overview || waiting > 0) && <Panel title="参与讨论"><div className="side-actions">
-      {!overview && <a href={scopePath('publish', { domain })}>发布新主题 <span>→</span></a>}
-      <a href={scopePath('topics', { domain, unanswered: 1 })}>待回应 <span>{waiting} 个主题</span></a>
-    </div></Panel>}
-    {(!overview || hot.length > 0) && <Panel title={overview ? '今日有回复' : '今日热议'}><div className="side-actions">
-      {hot.length ? hot.map(item => <a key={item.id} href={queryPath('/topic/' + item.id, { domain })}>
-        {item.title}<span>{item.today_reply_count} 条回复</span></a>) : <p className="side-copy">今天还没有收到回复的讨论。</p>}
-    </div></Panel>}
-    {(!overview || history.length > 0) && <Panel title="最近浏览" action={history.length > 0 && <button className="text-button" onClick={clearHistory}>清空</button>}>
-      <div className="side-actions">{history.length ? history.map(item => item.unavailable ?
-        <p className="side-copy" key={item.kind + item.id}>一条浏览记录暂时无法读取</p> :
-        <a key={item.kind + item.id} href={queryPath('/' + item.kind + '/' + item.id, { domain: item.domain })}>
-          {item.title}<span>{item.kind === 'topic' ? '主题' : '资源'}</span></a>) : <p className="side-copy">浏览记录仅保存在本机。</p>}</div>
-    </Panel>}
-  </aside>;
-}
-
-export default function Community({ section, id, params, taxonomy, data, sidebar, sitePages = [] }) {
-  const router = useRouter();
-  const [member, setMember] = useState(null), [ready, setReady] = useState(false), [memberError, setMemberError] = useState('');
-  const [theme, setTheme] = useState('light');
-  const validDomain = taxonomy.domains.some(item => item.id === params.domain);
-  const domain = validDomain && params.domain || '';
-  const locationPath = queryPath(section === 'overview' ? '/' : '/' + section + (id ? '/' + id : ''), params);
-  const login = loginPath(locationPath);
-  const [history, clearHistory] = useRecentVisit(section, data, domain);
-  async function refreshMember() {
-    try {
-      const user = await api('/me');
-      setMember(user); setTheme(user.theme_preference); setMemberError('');
-    } catch (error) {
-      if (error.status === 401) { setMember(null); setMemberError(''); }
-      else setMemberError(error.message);
-    } finally { setReady(true); }
+      if (me.status !== 401) {
+        setNotice(me.error || "\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u767B\u5F55\u72B6\u6001\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+        return false;
+      }
+      router.push(login);
+      return false;
+    }
+    return true;
   }
-  useEffect(() => {
-    setTheme(readLocal(themeKey, 'light') === 'dark' ? 'dark' : 'light');
-    refreshMember();
-  }, []);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    writeLocal(themeKey, theme);
-  }, [theme]);
-  function reload() { router.refresh(); refreshMember(); }
-  const guide = sitePages.find(page => page.slug === 'guide');
-  const columns = [['overview','首页'],['topics','主题'],['resources','资源发现']];
-  const value = { taxonomy, domain, member, ready, memberError, login, theme, setTheme, reload, refreshMember };
-
-  return <CommunityContext.Provider value={value}>
-    <header className="site-header"><div className="header-inner">
-      <a className="brand" href={scopePath('overview', { domain })}>
-        <img src="/cnmcp-icon.svg?v=2" width="30" height="30" alt="" />
-        CNMCP
-      </a>
-      <nav className="site-columns" aria-label="站点栏目">{columns.map(([key, label]) =>
-        <a key={key} href={scopePath(key, { domain })} aria-current={section === key ? 'page' : undefined}>{label}</a>)}</nav>
-      <form className="search-box compact" action="/search" role="search">
-        {domain && <input type="hidden" name="domain" value={domain}/>}
-        <input name="q" aria-label="搜索主题或资源" placeholder={domain ? '搜索' + nameOf(taxonomy.domains, domain) + '领域' : '搜索主题或资源'}
-          defaultValue={params.q || ''} maxLength={150}/><button className="icon-button" type="submit" aria-label="搜索">⌕</button>
-      </form>
-      <div className="header-actions">
-        <a href="/guide" className="button quiet">指南</a>
-        {member && <a href="/notifications" className="button quiet">通知{member.unread_count > 0 && <span className="badge">{member.unread_count}</span>}</a>}
-        <a href={member ? '/me' : login} className="button quiet">{member ? '工作台' : '登录'}</a>
-        <a href={scopePath('publish', { domain })} className="button primary">＋ 发布</a>
-      </div>
-    </div></header>
-    <main className={'site-main two-column' + (section === 'overview' ? ' discovery-home' : '')}>
-      {section === 'overview' && <OverviewHeader/>}
-      <div className="main-column">
-        {section === 'overview' && <>
-          {sitePages.filter(page => page.slug === 'notice' || page.slug === 'home').map(page =>
-            <Panel key={page.slug} title={page.title}><div className="padded"><Markdown text={page.body}/></div></Panel>)}
-          <Overview data={data}/>
-        </>}
-        {['topics','resources'].includes(section) && <Browse section={section} data={data} params={params}/>}
-        {section === 'search' && <Search data={data} params={params}/>}
-        {section === 'guide' && (guide ? <Panel title={guide.title}><div className="guide-content"><Markdown text={guide.body}/></div></Panel> : <Guide/>)}
-        {['topic','resource'].includes(section) && <Detail key={id} kind={section} item={data} params={params}/>}
-        {section === 'publish' && <Publish key={params.draft || params.edit || 'new'} params={params}/>}
-        {section === 'publish-resource' && <PublishResource/>}
-        {section === 'me' && <MemberPage params={params}/>}
-        {section === 'notifications' && <Notifications params={params}/>}
-        {section === 'settings' && <Settings/>}
-      </div>
-      <Sidebar member={member} domain={domain} sidebar={sidebar} history={history} clearHistory={clearHistory} login={login}
-        overview={section === 'overview'}/>
-    </main>
-    <footer className="site-footer"><div><strong>CNMCP.</strong></div>
-      <nav><a href="/guide">社区指南</a><a href="/settings">设置</a></nav>
-    </footer>
-  </CommunityContext.Provider>;
+  const value = { taxonomy, section, id, params, domain, node, member, ready: !me.loading, memberError: me.status !== 401 ? me.error : "", login, requireLogin, toast: setNotice, refresh: () => {
+    router.refresh();
+    me.reload();
+  }, refreshMember: me.reload };
+  return <CommunityContext.Provider value={value}><header className="header"><button className="icon-button mobile-menu" aria-label="打开导航" onClick={() => setMenu(true)}><Icon name="menu" /></button><Link className="brand" href="/"><img src="/cnmcp-icon.svg" width="36" height="36" alt="" /><strong>CNMCP</strong></Link><form className="global-search" action="/search" role="search"><Icon name="search" size={17} /><input name="q" aria-label="搜索方案、资源或讨论" placeholder="搜索方案、资源、工具或讨论（如：MCP、工作流）" defaultValue={params.q || ""} maxLength={150} /></form><nav className="top-nav" aria-label="主导航">{[["home", "\u53D1\u73B0", "/"], ["topics", "\u65B9\u6848\u4E0E\u8BA8\u8BBA", "/topics"], ["resources", "\u8D44\u6E90\u5E93", "/resources"]].map(([s, n, h]) => <Link key={s} href={h} className={section === s || s === "home" && ["domain", "node", "domains"].includes(section) ? "active" : ""}>{n}</Link>)}</nav><div className="header-actions"><Link href="/notifications" className="icon-button notifications" aria-label="通知"><Icon name="bell" />{member?.unread_count > 0 && <i />}</Link>{member ? <Link href="/me" aria-label="我的内容"><Avatar item={member} small /></Link> : <Link className="header-login" href={login}>登录</Link>}<Link className="button primary publish-top" href="/publish"><Icon name="plus" size={18} />发布内容</Link></div></header><Sidebar {...{ taxonomy, section, domain, node, member, login, open: menu, onClose: () => setMenu(false) }} /><main className="workspace"><div className="breadcrumb"><Link href="/">发现</Link>{domain && <><Icon name="chevron" size={12} /><Link href={"/domain/" + domain}>{nameOf(taxonomy.domains, domain)}</Link></>}{node && <><Icon name="chevron" size={12} /><Link href={"/node/" + node}>{nameOf(taxonomy.nodes, node)}</Link></>}</div>{me.error && me.status !== 401 && <Alert message={me.error} />}<div key={section + ":" + (id || "")}>
+ {["home", "domain", "node"].includes(section) && <Explore section={section} id={id} data={data} />}
+ {section === "domains" && <Directory />}{["topics", "resources"].includes(section) && <Lists section={section} data={data} params={params} />}
+ {section === "search" && <SearchPage data={data} params={params} />}{["topic", "resource"].includes(section) && <Detail kind={section} item={data} params={params} />}
+ {["publish", "publish-resource"].includes(section) && <Publish kind={section === "publish-resource" ? "resource" : "topic"} params={params} />}
+ {section === "me" && <MemberPage params={params} />}{section === "notifications" && <Notifications />}{section === "settings" && <Settings />}{section === "guide" && <Guide pages={data?.pages} />}
+ </div></main>{notice && <div className="toast" role="status">{notice}</div>}</CommunityContext.Provider>;
 }
+export {
+  Community as default
+};

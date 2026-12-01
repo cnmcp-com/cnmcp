@@ -1,0 +1,16 @@
+import { build } from "esbuild";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+const root = fileURLToPath(new URL("../", import.meta.url));
+const common = { bundle: true, minify: true, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, absWorkingDir: root };
+mkdirSync(root + "dist", { recursive: true });
+const client = await build({ ...common, entryPoints: ["src/client.jsx"], platform: "browser", format: "iife", write: false });
+const css = await build({ ...common, entryPoints: ["src/styles.css"], write: false });
+const hash = (b) => createHash("sha256").update(b).digest("hex").slice(0, 16);
+const jsText = client.outputFiles[0].text, cssText = css.outputFiles[0].text;
+const js = "/assets/client-" + hash(jsText) + ".js", style = "/assets/styles-" + hash(cssText) + ".css";
+const assets = { [js]: { type: "application/javascript; charset=utf-8", body: jsText }, [style]: { type: "text/css; charset=utf-8", body: cssText }, "/cnmcp-icon.svg": { type: "image/svg+xml", body: readFileSync(root + "public/cnmcp-icon.svg", "utf8") }, client: js, stylesheet: style };
+writeFileSync(root + "src/generated-assets.mjs", "export const assets=" + JSON.stringify(assets) + ";\n");
+await build({ ...common, entryPoints: ["src/worker.jsx"], platform: "neutral", mainFields: ["module", "main"], conditions: ["workerd", "worker", "browser"], external: ["node:*", "cloudflare:*"], format: "esm", outfile: "dist/worker.mjs", metafile: true }).then((r) => writeFileSync(root + "dist/metafile.json", JSON.stringify(r.metafile, null, 2)));
+console.log("Built CNMCP React + Workers SSR application with content-hashed assets.");

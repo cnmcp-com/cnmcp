@@ -1,256 +1,72 @@
-'use client';
-
-import { useEffect, useState } from 'react';
-import { memberTabs, queryPath, reportReasons } from '@cnmcp/contracts';
-import { api } from '../lib/client.mjs';
-import { MemberGate, retrievePending, useAction, useData } from './actions.jsx';
-import { Alert, DateLabel, Editor, Empty, facets, Panel, ResourceAvatar, scopePath, useCommunity } from './shared.jsx';
-
-export function Publish({ params }) {
-  const { member } = useCommunity();
-  const draft = useData(member && params.draft ? '/me/drafts/' + encodeURIComponent(params.draft) : null);
-  const editId = params.edit || draft.data?.editing_topic_id;
-  const edit = useData(editId ? '/topics/' + encodeURIComponent(editId) : null);
-  if (draft.error || edit.error) return <Panel><Empty title="无法打开编辑内容"><Alert message={draft.error || edit.error}/></Empty></Panel>;
-  if (params.draft && !member) return <MemberGate/>;
-  if ((params.draft && !draft.data) || (editId && !edit.data)) return <Panel><Empty title="正在读取编辑内容"/></Panel>;
-  if (edit.data && edit.data.author_id !== member?.id) return <MemberGate>
-    <Panel><Empty title="只能编辑自己发布的主题"/></Panel></MemberGate>;
-  return <PublishForm initial={draft.data || edit.data} topic={edit.data} params={params}/>;
-}
-
-function PublishForm({ initial, topic, params }) {
-  const { taxonomy, domain, member } = useCommunity();
-  const [draftId, setDraftId] = useState(params.draft || '');
-  const [title, setTitle] = useState(initial?.title || params.title?.slice(0, 100) || '');
-  const [body, setBody] = useState(initial?.body || '');
-  const [progressNote, setProgress] = useState(topic?.progress_note || '');
-  const [version, setVersion] = useState(topic?.version);
-  const [domainId, setDomain] = useState(initial?.domain_id || domain || '');
-  const [nodeId, setNode] = useState(initial?.node_id || (facets(taxonomy, domain, 'nodes').some(n => n.id === params.node) ? params.node : ''));
-  const [note, setNote] = useState(''), [validation, setValidation] = useState('');
-  const action = useAction();
-  const pending = 'publish:' + (params.draft || topic?.id || 'new');
-  useEffect(() => {
-    const input = retrievePending(pending);
-    if (input) {
-      setTitle(input.title);
-      setBody(input.body);
-      setDomain(input.domainId);
-      setNode(input.nodeId);
-      if (input.progressNote != null) setProgress(input.progressNote);
+"use client";
+import { useState } from "react";
+import { api } from "../lib/client.mjs";
+import { Link, Icon, Avatar, DateLabel, Alert, Empty, useCommunity, useRemote, queryPath } from "./shared.jsx";
+function MemberPage({ params }) {
+  const c = useCommunity(), tab = params.tab || "bookmarks";
+  const tabs = { "bookmarks": "\u6211\u7684\u6536\u85CF", topics: "\u6211\u7684\u53D1\u5E03", drafts: "\u6211\u7684\u8349\u7A3F", "followed-nodes": "\u5173\u6CE8\u8282\u70B9", "followed-topics": "\u5173\u6CE8\u8BA8\u8BBA", replies: "\u6211\u7684\u56DE\u590D" };
+  const actual = Object.hasOwn(tabs, tab) ? tab : "bookmarks";
+  const rows = useRemote(queryPath("/me/" + actual, { page: params.page }), !!c.member), resources = useRemote("/me/discoveries", !!c.member && actual === "topics");
+  if (!c.ready) return <p className="loading">正在加载个人内容…</p>;
+  if (!c.member) return <Empty title="收藏你的工具，留下你的实践" text="使用 GitHub 登录，继续浏览自己的内容。" href={c.login} action="使用 GitHub 登录" />;
+  const items = [...rows.data?.items || [], ...actual === "topics" ? (resources.data?.items || []).map((r) => ({ ...r, resource_id: r.id, title: r.name })) : []];
+  const path = (item) => actual === "drafts" ? queryPath(item.kind === "resource" ? "/publish-resource" : "/publish", { draft: item.id }) : actual === "followed-nodes" ? "/node/" + item.id : "/topic/" + (item.topic_id || item.id);
+  return <><div className="profile-heading"><Avatar item={c.member} /><div><div className="eyebrow">我的实践空间</div><h1>{c.member.display_name}</h1><p>{c.member.bio || "\u628A\u7528\u8FC7\u7684\u5DE5\u5177\u548C\u8D70\u8FC7\u7684\u65B9\u6CD5\uFF0C\u7559\u5728\u8FD9\u91CC\u3002"}</p></div><Link className="button" href="/settings">账号设置</Link></div><nav className="tabs member-tabs">{Object.entries(tabs).map(([key, label]) => <Link className={actual === key ? "selected" : ""} href={queryPath("/me", { tab: key })} key={key}>{label}</Link>)}</nav><Alert message={rows.error || resources.error} />{rows.loading ? <p className="loading">正在加载…</p> : !items.length ? <Empty title="这里还没有内容" text="去发现一个工具，或把你的实践记录下来。" href="/domains" action="探索领域与节点" /> : <div className="personal-list">{items.map((item) => <article className="personal-row" key={item.id || item.topic_id || item.resource_id}><Icon name={actual === "drafts" ? "book" : item.resource_id ? "box" : "message"} /><div><h3><Link href={item.resource_id ? "/resource/" + item.resource_id : path(item)}>{item.title || item.name || "\u672A\u547D\u540D\u8349\u7A3F"}</Link></h3><p>{item.body?.slice(0, 130) || item.summary || item.description}</p><div className="meta">{actual === "drafts" ? item.kind === "resource" ? "\u8D44\u6E90\u8349\u7A3F" : "\u4E3B\u9898\u8349\u7A3F" : null}<DateLabel value={item.updated_at || item.created_at} /></div></div>{actual === "drafts" && <><Link className="text-button" href={path(item)}>继续编辑</Link><button className="text-button muted" onClick={async () => {
+    if (!window.confirm("\u5220\u9664\u8FD9\u7BC7\u8349\u7A3F\uFF1F")) return;
+    try {
+      await api("/me/drafts/" + item.id, { method: "DELETE" });
+      rows.reload();
+    } catch (e) {
+      c.toast(e.message);
     }
-  }, [pending]);
-  function selectDomain(next) {
-    setDomain(next);
-    if (nodeId && (!next || !facets(taxonomy, next, 'nodes').some(item => item.id === nodeId))) {
-      setNode(''); setNote('该节点不适用于新领域，请重新选择节点。');
-    } else setNote('');
-  }
-  async function saveDraft() {
-    setValidation('');
-    const result = await action.perform(draftId ? '/me/drafts/' + draftId : '/me/drafts', {
-      method: draftId ? 'PATCH' : 'POST', body: { title, body, domainId, nodeId, editingTopicId: topic?.id }, pendingKey: pending
-    });
-    if (result) { setDraftId(result.id); setNote('草稿已保存。'); }
-  }
-  async function publish(event) {
-    event.preventDefault();
-    setValidation('');
-    if ([...title.trim()].length < 4 || !domainId || !nodeId) {
-      setValidation('请填写至少 4 字的标题，并选择领域和节点。');
-      return;
+  }}>删除</button></>}</article>)}</div>}{rows.data?.nextPage && <Link className="button load-more" href={queryPath("/me", { tab: actual, page: rows.data.nextPage })}>下一页</Link>}</>;
+}
+function Notifications() {
+  const c = useCommunity(), rows = useRemote("/me/notifications", !!c.member);
+  return <><div className="page-intro"><div><div className="eyebrow">社区中的新回应</div><h1>通知</h1></div>{c.member && <button className="button" onClick={async () => {
+    try {
+      await api("/me/notifications/read", { method: "PATCH", body: { all: true } });
+      rows.reload();
+      c.refreshMember();
+    } catch (e) {
+      c.toast(e.message);
     }
-    if ([...body].length > 12000) { setValidation('正文请控制在 12000 字以内。'); return; }
-    const result = await action.perform(topic ? '/topics/' + topic.id : '/topics', {
-      method: topic ? 'PATCH' : 'POST', idempotent: true, pendingKey: pending,
-      body: { title, body, domainId, nodeId, draftId: draftId || undefined,
-        ...(topic && { expectedVersion: version, progressNote }) }
-    });
-    if (result) window.location.assign(queryPath('/topic/' + result.id, { domain: domainId }));
-  }
-  return <Panel className="minimal-publish">
-    <div className="publish-breadcrumb"><a href="/">CNMCP</a> › <h1>{topic ? '编辑主题' : '发布主题'}</h1>
-      <span>{[...body].length} / 12000</span></div>
-    <form onSubmit={publish}>
-      <input className="minimal-title" value={title} aria-label="主题标题" maxLength={100}
-        placeholder="用一句话说明你想讨论的内容" onChange={e => setTitle(e.target.value)}/>
-      <Editor value={body} onChange={setBody} label="主题正文" rows={12}/>
-      <div className="minimal-node classification-fields">
-        <label htmlFor="publish-domain">领域</label><select id="publish-domain" value={domainId} onChange={e => selectDomain(e.target.value)}>
-          <option value="">请选择领域</option>{taxonomy.domains.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-        <label htmlFor="publish-node">节点</label><select id="publish-node" value={nodeId} disabled={!domainId} onChange={e => setNode(e.target.value)}>
-          <option value="">{domainId ? '请选择节点' : '先选择领域'}</option>{facets(taxonomy, domainId, 'nodes').map(item =>
-            <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-        <a href="/guide">分类说明 ↗</a>
-      </div>
-      {topic && <div className="full-form"><label>后续反馈（选填）<textarea value={progressNote} maxLength={4000} rows={3}
-        onChange={e => setProgress(e.target.value)}/></label></div>}
-      <div className="status-box"><Alert message={validation || action.error}/>{note && <p role="status">{note}</p>}
-        {topic && action.status === 409 && <div className="form-actions">
-          <a className="button" href={'/topic/' + topic.id} target="_blank" rel="noreferrer">查看当前主题</a>
-          <button className="button" type="button" onClick={async () => {
-            try {
-              const latest = await api('/topics/' + topic.id);
-              setVersion(latest.version);
-              setNote('已读取最新版本。请核对内容后重新保存。');
-            } catch (error) { setNote(error.message); }
-          }}>按最新版本重新确认</button>
-        </div>}</div>
-      <div className="minimal-actions">
-        <button className="button primary" disabled={action.busy}>{member ? topic ? '保存修改' : '发布主题' : '登录后发布'}</button>
-        <button className="button" type="button" disabled={action.busy} onClick={saveDraft}>保存草稿</button>
-      </div>
-    </form>
-  </Panel>;
-}
-
-const resourcePendingKey = 'publish-resource';
-
-export function PublishResource() {
-  const { taxonomy, domain, member, ready } = useCommunity();
-  const [fields, setFields] = useState({ url: '', name: '', summary: '', domainId: domain });
-  const action = useAction();
-  useEffect(() => {
-    const pending = retrievePending(resourcePendingKey);
-    if (pending) setFields(pending);
-  }, []);
-  function update(event) {
-    const { name, value } = event.target;
-    setFields(current => ({ ...current, [name]: value }));
-  }
-  async function publish(event) {
-    event.preventDefault();
-    const result = await action.perform('/resources', {
-      method: 'POST', body: fields, idempotent: true, pendingKey: resourcePendingKey
-    });
-    if (result) window.location.assign(queryPath('/resource/' + result.id, {
-      domain: result.created ? fields.domainId : undefined
-    }));
-  }
-  return <Panel title="发布资源">
-    <form className="full-form resource-publish-form" onSubmit={publish}>
-      <label className="field">资源链接
-        <input type="url" name="url" value={fields.url} onChange={update} placeholder="https://github.com/owner/repository"
-          required maxLength={1800}/>
-        <small>支持 HTTPS 链接。已收录的链接会打开现有资源。</small>
-      </label>
-      <label className="field">资源名称（选填）
-        <input name="name" value={fields.name} onChange={update} maxLength={150}/>
-      </label>
-      <label className="field">所属领域
-        <select name="domainId" value={fields.domainId} onChange={update} required>
-          <option value="">请选择领域</option>
-          {taxonomy.domains.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      </label>
-      <label className="field">用途说明（选填）
-        <textarea name="summary" value={fields.summary} onChange={update} rows={4} maxLength={1000}/>
-      </label>
-      <Alert message={action.error}/>
-      <div className="form-actions">
-        <button className="button primary" disabled={!ready || action.busy}>{member ? '发布资源' : '登录后发布'}</button>
-        <a className="button" href={scopePath('resources', { domain })}>返回资源发现</a>
-      </div>
-    </form>
-  </Panel>;
-}
-
-function collectionItem(tab, item) {
-  switch (tab) {
-    case 'bookmarks': return [item.title, item.topic_id ? '/topic/' + item.topic_id : '/resource/' + item.resource_id];
-    case 'drafts': return [item.title || '未命名草稿', queryPath('/publish', { draft: item.id })];
-    case 'replies': return [item.title, '/topic/' + item.topic_id + '#' + item.id];
-    case 'discoveries': return [item.name, '/resource/' + item.id];
-    default: return [item.title, '/topic/' + item.id];
-  }
-}
-
-export function MemberPage({ params }) {
-  const { member, refreshMember } = useCommunity();
-  const tab = Object.hasOwn(memberTabs, params.tab) ? params.tab : 'bookmarks';
-  const reportId = params.report && /^[\w-]{1,100}$/.test(params.report) ? params.report : null;
-  const path = reportId ? '/me/reports/' + reportId : queryPath('/me/' + tab, { page: params.page });
-  const collection = useData(member ? path : null);
-  const action = useAction();
-  const [confirm, setConfirm] = useState(null);
-  const page = Number(params.page || 1);
-  async function deleteDraft(id) {
-    if (await action.perform('/me/drafts/' + id, { method: 'DELETE' })) {
-      setConfirm(null); collection.refresh(); refreshMember();
+  }}>全部标为已读</button>}</div>{!c.ready || rows.loading ? <p className="loading">正在加载…</p> : !c.member ? <Empty title="登录后查看通知" href={c.login} action="使用 GitHub 登录" /> : rows.error ? <Alert message={rows.error} /> : !rows.data?.items.length ? <Empty title="暂时没有新通知" text="关注讨论，及时看到新的回应。" href="/topics" action="浏览讨论" /> : <div className="personal-list">{rows.data.items.map((n) => <article key={n.id} className={"personal-row" + (!n.read_at ? " unread" : "")}><Icon name="bell" /><div><Link href={n.topic_id ? "/topic/" + n.topic_id : "/resource/" + n.resource_id}>你参与或关注的内容有了新的{n.event_type === "reply_created" ? "\u56DE\u590D" : "\u52A8\u6001"}</Link><div className="meta"><DateLabel value={n.created_at} />{!n.read_at && " \xB7 \u672A\u8BFB"}</div></div><button className="text-button" onClick={async () => {
+    try {
+      await api("/me/notifications/read", { method: "PATCH", body: { ids: [n.id] } });
+      rows.reload();
+      c.refreshMember();
+    } catch (e) {
+      c.toast(e.message);
     }
-  }
-  return <MemberGate><Panel title={reportId ? '反馈回执' : '个人工作台'}>
-    {!reportId && <nav className="feed-tabs link-tabs" aria-label="工作台分类">{Object.entries(memberTabs).map(([id,name]) =>
-      <a className="button quiet" href={queryPath('/me', { tab: id })} key={id} aria-current={tab === id ? 'page' : undefined}>{name}</a>)}</nav>}
-    <Alert message={collection.error || action.error}/>
-    {collection.data ? reportId ? <div className="full-form">
-      <p>{reportReasons[collection.data.reason]} · <DateLabel value={collection.data.created_at}/></p>
-      {collection.data.detail && <p>{collection.data.detail}</p>}
-    </div> : <>
-      {collection.data.items.length ? <div className="member-list">{collection.data.items.map(item => {
-        const [label, to] = collectionItem(tab, item);
-        return <div className="member-entry" key={item.id || item.topic_id || item.resource_id}>
-          <div><a className={tab === 'discoveries' || item.resource_id ? 'resource-title' : undefined} href={to}>
-            {(tab === 'discoveries' || item.resource_id) && <ResourceAvatar item={item} size={24}/>}
-            {label}</a><small><DateLabel value={item.updated_at || item.created_at}/></small>
-            {tab === 'replies' && <p>{item.body.slice(0, 120)}</p>}</div>
-          {tab === 'drafts' && <div>{confirm === item.id ? <div className="form-actions">
-            <button className="button" disabled={action.busy} onClick={() => deleteDraft(item.id)}>确认删除</button>
-            <button className="button" onClick={() => setConfirm(null)}>取消</button></div> :
-            <button className="button quiet" aria-label={'删除草稿 ' + label} onClick={() => setConfirm(item.id)}>删除草稿</button>}</div>}
-        </div>;
-      })}</div> : <Empty title="这个列表还是空的"/>}
-      {(page > 1 || collection.data.nextPage) && <nav className="list-footer pagination">
-        {page > 1 && <a className="button" href={queryPath('/me', { tab, page: page - 1 })}>上一页</a>}
-        {collection.data.nextPage && <a className="button" href={queryPath('/me', { tab, page: collection.data.nextPage })}>下一页</a>}
-      </nav>}
-    </> : !collection.error && <Empty title="正在加载"/>}
-  </Panel></MemberGate>;
+  }}>标为已读</button></article>)}</div>}</>;
 }
-
-export function Notifications({ params }) {
-  const { member, refreshMember } = useCommunity();
-  const unread = params.unread === '1';
-  const inbox = useData(member ? queryPath('/me/notifications', { unread: unread ? '1' : null }) : null);
-  const action = useAction();
-  async function read(body) {
-    if (!await action.perform('/me/notifications/read', { method: 'PATCH', body })) return false;
-    inbox.refresh(); refreshMember();
-    return true;
-  }
-  return <MemberGate><Panel title="通知" action={<button className="button" disabled={action.busy || !member?.unread_count}
-    onClick={() => read({ all: true })}>全部已读</button>}>
-    <nav className="feed-tabs link-tabs" aria-label="通知筛选">
-      <a className="button quiet" href="/notifications" aria-current={!unread ? 'page' : undefined}>全部</a>
-      <a className="button quiet" href="/notifications?unread=1" aria-current={unread ? 'page' : undefined}>未读</a>
-    </nav><Alert message={inbox.error || action.error}/>
-    {inbox.data ? inbox.data.items.length ? <div className="member-list">{inbox.data.items.map(item => {
-      const href = item.topic_id ? '/topic/' + item.topic_id + (item.topic_reply_id ? '#' + item.topic_reply_id : '') :
-        '/resource/' + item.resource_id + (item.resource_comment_id ? '#' + item.resource_comment_id : '');
-      return <div className="member-entry" key={item.id}><div><a href={href}>{item.reason === 'follow' ? '关注的主题收到回复' : '有人回复了你的主题'}</a>
-        <small><DateLabel value={item.created_at}/></small></div>
-        {item.read_at == null && <button className="button" onClick={() => read({ ids: [item.id] })}>标为已读</button>}
-      </div>;
-    })}</div> : <Empty title="暂无通知"/> : !inbox.error && <Empty title="正在读取通知"/>}
-  </Panel></MemberGate>;
+function Settings() {
+  const c = useCommunity();
+  const [busy, setBusy] = useState(false);
+  return <div className="settings-page"><div className="page-intro"><div><div className="eyebrow">我的 CNMCP</div><h1>账号设置</h1></div></div>{!c.ready ? <p className="loading">正在加载…</p> : !c.member ? <Empty title="登录后管理账号" href={c.login} action="使用 GitHub 登录" /> : <><div className="settings-card"><Avatar item={c.member} /><div><h2>{c.member.display_name}</h2><p>@{c.member.handle}</p><p className="muted">通过 GitHub 登录</p></div></div><div className="settings-card"><div><h3>显示主题</h3><p className="muted">选择你习惯的阅读背景。</p></div><select aria-label="显示主题" value={c.member.theme_preference} disabled={busy} onChange={async (e) => {
+    setBusy(true);
+    try {
+      await api("/me/preferences", { method: "PATCH", body: { theme: e.target.value } });
+      c.refreshMember();
+    } catch (e2) {
+      c.toast(e2.message);
+    } finally {
+      setBusy(false);
+    }
+  }}><option value="light">浅色</option><option value="dark">深色</option></select></div><button className="button" disabled={busy} onClick={async () => {
+    setBusy(true);
+    try {
+      await api("/auth/logout", { method: "POST" });
+      window.location.assign("/");
+    } catch (e) {
+      c.toast(e.message);
+      setBusy(false);
+    }
+  }}>退出登录</button></>}</div>;
 }
-
-export function Settings() {
-  const { member, theme, setTheme, refreshMember, login } = useCommunity();
-  const action = useAction();
-  async function change(next) {
-    if (!member || await action.perform('/me/preferences', { method: 'PATCH', body: { theme: next } })) setTheme(next);
-  }
-  return <Panel title="账号与阅读设置"><div className="settings-grid">
-    <div><strong>{member ? member.display_name : '访客'}</strong>{member ? <p className="form-hint">@{member.handle}</p> :
-      <p><a href={login}>使用 GitHub 登录</a></p>}</div>
-    <div className="form-actions"><span>阅读外观</span>{[['light','浅色'],['dark','深色']].map(([id, name]) =>
-      <button className={'button ' + (theme === id ? 'primary' : '')} key={id} aria-pressed={theme === id}
-        onClick={() => change(id)}>{name}</button>)}</div>
-    {member && <div><button className="button" disabled={action.busy} onClick={async () => {
-      if (await action.perform('/auth/logout', { method: 'POST' })) refreshMember();
-    }}>退出登录</button></div>}
-    <Alert message={action.error}/>
-  </div></Panel>;
-}
+export {
+  MemberPage,
+  Notifications,
+  Settings
+};
