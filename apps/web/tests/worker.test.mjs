@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../dist/worker.mjs";
+import { routeData } from "../src/routes.mjs";
 const taxonomy = { domains: [{ id: "agents", name: "\u667A\u80FD\u4F53\u4E0E\u81EA\u52A8\u5316", description: "\u5DE5\u5177\u8C03\u7528" }], nodes: [{ id: "mcp", name: "MCP \u5DE5\u5177\u4E0E\u63A5\u5165", description: "MCP \u63A5\u5165\u65B9\u6CD5" }], tags: [], domain_nodes: [{ domain_id: "agents", node_id: "mcp" }], domain_tags: [] };
 const env = { COMMUNITY: { async fetch(request) {
   const u = new URL(request.url);
@@ -8,6 +9,20 @@ const env = { COMMUNITY: { async fetch(request) {
   if (body) return Response.json(body);
   return Response.json({ error: { message: "\u4E0D\u5B58\u5728" } }, { status: 404 });
 } } };
+test("tutorial nodes open resources first while discussion and regular-node defaults remain accessible", async () => {
+  const node = { id: 'agents-tutorials', name: '智能体与自动化教程' };
+  const calls = [];
+  const load = async path => {
+    calls.push(path);
+    if (path === '/v1/taxonomy') return { ...taxonomy, nodes: [...taxonomy.nodes, node], domain_nodes: [...taxonomy.domain_nodes, { domain_id: 'agents', node_id: node.id }] };
+    return path === '/v1/site-pages' ? { pages: [] } : { items: [] };
+  };
+  const initial = await routeData(new URL('https://www.cnmcp.com/node/agents-tutorials'), load);
+  assert.equal(initial.params.view, 'resources');
+  assert.ok(calls.some(path => path.startsWith('/v1/resources?') && new URL(path, 'https://test').searchParams.get('limit') === '18'));
+  assert.equal((await routeData(new URL('https://www.cnmcp.com/node/agents-tutorials?view=topics'), load)).params.view, 'topics');
+  assert.equal((await routeData(new URL('https://www.cnmcp.com/node/mcp'), load)).params.view, undefined);
+});
 test("SSR delivers real route content and content-hashed browser assets", async () => {
   for (const path of ["/", "/domains", "/domain/agents", "/node/mcp", "/node/mcp?view=resources", "/topics", "/resources", "/search?q=MCP", "/publish", "/publish-resource", "/me", "/settings", "/guide", "/login"]) {
     const r = await worker.fetch(new Request("https://www.cnmcp.com" + path), env);

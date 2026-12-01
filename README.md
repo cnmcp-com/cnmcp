@@ -1,6 +1,6 @@
 # CNMCP
 
-AI 应用方案与实践社区。围绕 8 个领域、40 个主题节点，连接资源、问题和实践经验。
+AI 应用方案与实践社区。围绕 8 个领域、48 个主题节点，连接资源、问题和实践经验。每个领域均设教程节点，汇集对应课程、教学示例与实践资料。
 
 正式前端为 React 19 + Cloudflare Workers SSR。同源 API 通过 `COMMUNITY` Service Binding 调用社区后端；GitHub 登录、CMS、运营账号和固定 MCP 密钥由后端统一管理。生产页面没有示例账号、模拟互动或 localStorage 业务数据。
 

@@ -15,6 +15,7 @@ async function routeData(url, load) {
   if (section === "search") data = await load(queryPath("/v1/search", { query: p.q, domain: p.domain, kind: p.kind }));
   if (["home", "domain", "node"].includes(section)) {
     const node = section === "node" ? taxonomy.nodes.find((n) => n.id === id) : null;
+    if (node?.id.endsWith("-tutorials") && !p.view) p.view = "resources";
     const domain = section === "domain" ? id : node ? taxonomy.domain_nodes.find((n) => n.node_id === node.id)?.domain_id : p.domain;
     if (section === "node" && !node || section === "domain" && !taxonomy.domains.some((d) => d.id === id)) throw Object.assign(new Error("\u5206\u7C7B\u4E0D\u5B58\u5728"), { status: 404 });
     const [topics, resources, pages] = await Promise.all([
