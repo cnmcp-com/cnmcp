@@ -42,6 +42,26 @@ test("SSR delivers real route content and content-hashed browser assets", async 
 test("invalid routes and missing hashed assets have proper HTTP statuses", async () => {
   for (const path of ["/missing", "/node/absent", "/assets/missing.js", "/resource/extra/segment"]) assert.equal((await worker.fetch(new Request("https://www.cnmcp.com" + path), env)).status, 404, path);
 });
+test('topic list and details display the original publication date while replies keep their actual dates', async () => {
+  const published = Date.parse('2023-05-02T00:00:00+08:00') / 1000;
+  const created = Date.parse('2026-12-01T12:00:00+08:00') / 1000;
+  const topic = { id:'historical',title:'历史方案的独立总结',body:'正文',author:'小林',author_id:'u',content_type:'discovery',
+    domain_id:'agents',node_id:'mcp',published_at:published,created_at:created,updated_at:created,reply_count:1,
+    resources:[],replies:[{id:'reply',body:'现在的回复',author:'其他读者',created_at:created}] };
+  const historyEnv = { COMMUNITY: { async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/v1/topics/historical') return Response.json(topic);
+    if (path === '/v1/topics') return Response.json({items:[topic],nextCursor:null});
+    return env.COMMUNITY.fetch(request);
+  } } };
+  for (const path of ['/topics','/topic/historical']) {
+    const r = await worker.fetch(new Request('https://www.cnmcp.com'+path),historyEnv);
+    assert.equal(r.status,200);
+    const html = await r.text();
+    assert.match(html,/<time dateTime="2023-05-01T16:00:00.000Z">2023\/5\/2<\/time>/);
+    if (path.startsWith('/topic/')) assert.match(html,/<time dateTime="2026-12-01T04:00:00.000Z">2026\/12\/1<\/time>/);
+  }
+});
 test("SSR serialization escapes injected HTML and applies privacy metadata", async () => {
   const r = await worker.fetch(new Request("https://www.cnmcp.com/search?q=%3C%2Fscript%3E%3Cscript%3Ealert(1)"), env);
   const html = await r.text();
