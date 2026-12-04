@@ -1,34 +1,97 @@
 import { queryPath } from "@cnmcp/contracts";
-const names = { home: "\u53D1\u73B0", domains: "\u9886\u57DF\u4E0E\u8282\u70B9", domain: "\u9886\u57DF", node: "\u8282\u70B9", topics: "\u65B9\u6848\u4E0E\u8BA8\u8BBA", resources: "\u8D44\u6E90\u5E93", topic: "\u4E3B\u9898\u8BE6\u60C5", resource: "\u8D44\u6E90\u8BE6\u60C5", search: "\u641C\u7D22", publish: "\u53D1\u5E03\u4E3B\u9898", "publish-resource": "\u63A8\u8350\u8D44\u6E90", me: "\u6211\u7684\u5185\u5BB9", notifications: "\u901A\u77E5", settings: "\u8BBE\u7F6E", guide: "\u793E\u533A\u6307\u5357", login: "\u767B\u5F55" };
-const detail = /* @__PURE__ */ new Set(["topic", "resource", "domain", "node"]);
+const names = {
+  home: "首页",
+  domains: "节点导航",
+  domain: "领域",
+  node: "节点",
+  topics: "方案讨论",
+  resources: "资源库",
+  tutorials: "教程",
+  topic: "方案与讨论",
+  resource: "开源资源",
+  u: "实践者主页",
+  search: "搜索",
+  publish: "发布主题",
+  "publish-resource": "推荐资源",
+  me: "我的内容",
+  notifications: "通知",
+  settings: "设置",
+  guide: "社区指南",
+  login: "登录"
+};
+const detail = /* @__PURE__ */ new Set(["topic", "resource", "domain", "node", "u"]);
+
 function context(url) {
   const segments = url.pathname.split("/").filter(Boolean), section = segments[0] || "home", id = segments[1];
-  if (!names[section] || segments.length !== (detail.has(section) ? 2 : section === "home" ? 0 : 1) || id && !/^[\w-]{1,100}$/.test(id)) throw Object.assign(new Error("\u9875\u9762\u4E0D\u5B58\u5728"), { status: 404 });
+  if (!names[section] || segments.length !== (detail.has(section) ? 2 : section === "home" ? 0 : 1) || id && !/^[\w-]{1,100}$/.test(id)) {
+    throw Object.assign(new Error("页面不存在"), { status: 404 });
+  }
   return { section, id, params: Object.fromEntries(url.searchParams), pathname: url.pathname };
 }
+
+async function loadOptional(load, path, fallback) {
+  try { return await load(path); } catch { return fallback; }
+}
+
 async function routeData(url, load) {
   const c = context(url), { section, id, params: p } = c, taxonomy = await load("/v1/taxonomy");
   let data = null;
-  if (["topic", "resource"].includes(section)) data = await load(queryPath("/v1/" + section + "s/" + id, { page: p.page }));
-  if (section === "topics") data = await load(queryPath("/v1/topics", { domain: p.domain, node: p.node, type: p.type, sort: p.sort, cursor: p.cursor }));
-  if (section === "resources") data = await load(queryPath("/v1/resources", { domain: p.domain, node: p.node, tag: p.tag, kind: p.kind, sort: p.sort, page: p.page }));
-  if (section === "search") data = await load(queryPath("/v1/search", { query: p.q, domain: p.domain, kind: p.kind }));
+
+  if (["topic", "resource"].includes(section)) {
+    data = await load(queryPath("/v1/" + section + "s/" + id, { page: p.page }));
+  }
+  if (section === "topics") {
+    data = await load(queryPath("/v1/topics", { domain: p.domain, node: p.node, type: p.type, sort: p.sort, cursor: p.cursor }));
+  }
+  if (section === "resources") {
+    data = await load(queryPath("/v1/resources", { domain: p.domain, node: p.node, tag: p.tag, kind: p.kind, provider: p.provider, has_solutions: p.has_solutions, sort: p.sort || "stars", page: p.page }));
+  }
+  if (section === "tutorials") {
+    data = await load(queryPath("/v1/tutorials", { domain: p.domain, provider: p.provider, sort: p.sort || "stars", page: p.page }));
+  }
+  if (section === "u") {
+    const profile = await load("/v1/users/" + id);
+    const tab = ["topics", "resources", "replies"].includes(p.tab) ? p.tab : "topics";
+    const list = await loadOptional(load, queryPath("/v1/users/" + id + "/" + tab, { page: p.page }), { items: [], nextPage: null });
+    data = { profile, tab, list };
+  }
+  if (section === "search") {
+    data = await load(queryPath("/v1/search", { query: p.q, domain: p.domain, kind: p.kind }));
+  }
   if (["home", "domain", "node"].includes(section)) {
     const node = section === "node" ? taxonomy.nodes.find((n) => n.id === id) : null;
     if (node?.id.endsWith("-tutorials") && !p.view) p.view = "resources";
     const domain = section === "domain" ? id : node ? taxonomy.domain_nodes.find((n) => n.node_id === node.id)?.domain_id : p.domain;
-    if (section === "node" && !node || section === "domain" && !taxonomy.domains.some((d) => d.id === id)) throw Object.assign(new Error("\u5206\u7C7B\u4E0D\u5B58\u5728"), { status: 404 });
-    const [topics, resources, pages] = await Promise.all([
-      load(queryPath("/v1/topics", { domain, node: node?.id, sort: p.sort, limit: section === "home" ? 3 : 20 })),
-      load(queryPath("/v1/resources", { domain, node: node?.id, kind: p.kind, sort: p.sort === "new" ? "new" : "recommended", limit: p.view === "resources" ? 18 : 3, page: p.page })),
-      load("/v1/site-pages")
+    if (section === "node" && !node || section === "domain" && !taxonomy.domains.some((d) => d.id === id)) {
+      throw Object.assign(new Error("分类不存在"), { status: 404 });
+    }
+    const mode = p.mode || "all";
+    const [topics, resources, pages, sidebar, feed] = await Promise.all([
+      load(queryPath("/v1/topics", { domain, node: node?.id, sort: p.sort, limit: section === "home" ? 12 : 20 })),
+      load(queryPath("/v1/resources", { domain, node: node?.id, kind: p.kind, sort: p.sort === "new" ? "new" : "recommended", limit: p.view === "resources" ? 18 : 6, page: p.page })),
+      load("/v1/site-pages"),
+      loadOptional(load, queryPath("/v1/sidebar", { domain }), { todayHot: [], waitingCount: 0 }),
+      section === "home" ? loadOptional(load, queryPath("/v1/feed", { mode, domain, node: p.node, sort: p.sort === "hot" ? "hot" : "latest", page: p.page, limit: 20 }), null) : Promise.resolve(null)
     ]);
-    data = { topics, resources, pages: pages.pages, domain, node: node?.id };
+    data = { topics, resources, pages: pages.pages, sidebar, feed, domain, node: node?.id || p.node || "" };
   }
   if (section === "guide") data = await load("/v1/site-pages");
-  const item = ["domain", "node"].includes(section) ? taxonomy[section === "domain" ? "domains" : "nodes"].find((x) => x.id === id) : data;
-  return { ...c, taxonomy, data, title: item?.title || item?.name || names[section], description: (item?.description || item?.summary || item?.body || "\u53D1\u73B0 AI \u5DE5\u5177\uFF0C\u4EA4\u6D41\u65B9\u6CD5\u3001\u65B9\u6848\u4E0E\u5B9E\u8DF5\u7ECF\u9A8C\uFF0C\u4ECE\u4E00\u4E2A\u5DE5\u5177\u8D70\u5230\u4E00\u4E2A\u53EF\u7528\u7684\u65B9\u6848\u3002").slice(0, 160) };
+
+  const item = section === "u"
+    ? { title: data.profile.display_name, description: data.profile.bio }
+    : ["domain", "node"].includes(section)
+      ? taxonomy[section === "domain" ? "domains" : "nodes"].find((x) => x.id === id)
+      : data;
+
+  return {
+    ...c,
+    taxonomy,
+    data,
+    title: item?.title || item?.discussion_label || item?.name || names[section],
+    description: (item?.description || item?.summary || item?.excerpt || item?.body || "CNMCP — AI 实战方案、开源项目与同行讨论社区。").slice(0, 160)
+  };
 }
+
 export {
   context,
   routeData

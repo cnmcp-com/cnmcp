@@ -11,7 +11,7 @@ const baseHeaders = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "s
 async function proxy(request, env) {
   const url = new URL(request.url), path = targetPath(url.pathname, request.method);
   if (!path) return new Response(null, { status: 404 });
-  const size = 3e5;
+  const size = path === "/v1/media/images" && request.method === "POST" ? 5 * 1024 * 1024 : 3e5;
   let body;
   if (!["GET", "HEAD"].includes(request.method)) {
     if (Number(request.headers.get("content-length")) > size) return new Response(null, { status: 413 });
@@ -32,7 +32,9 @@ async function proxy(request, env) {
     }
   }
   try {
-    const response = browserResponse(await env.COMMUNITY.fetch(new Request("https://community.internal" + path + url.search, { method: request.method, headers: upstreamHeaders(request.headers), body, redirect: "manual" })));
+    const upstream = await env.COMMUNITY.fetch(new Request("https://community.internal" + path + url.search, { method: request.method, headers: upstreamHeaders(request.headers), body, redirect: "manual" }));
+    const response = browserResponse(upstream);
+    if (/^\/v1\/media\/images\//.test(path) && [200,304].includes(response.status)) response.headers.set("Cache-Control", upstream.headers.get("cache-control") || "no-store");
     return oauthNavigationResponse(request, response);
   } catch {
     return Response.json({ error: { code: "BACKEND_UNAVAILABLE", message: "\u793E\u533A\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" } }, { status: 503, headers: { "Cache-Control": "no-store" } });

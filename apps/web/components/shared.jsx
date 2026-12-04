@@ -1,35 +1,158 @@
 "use client";
 import Link from "../lib/navigation.jsx";
-import { createContext, useContext, useEffect, useState } from "react";
-import { queryPath, resourceKinds, contentTypes } from "@cnmcp/contracts";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { queryPath, resourceKinds, resourceProviders, contentTypes } from "@cnmcp/contracts";
 import { api } from "../lib/client.mjs";
+import { Markdown } from "./markdown.jsx";
+
 const CommunityContext = createContext(null);
 const useCommunity = () => useContext(CommunityContext);
-const nameOf = (items, id) => items.find((i) => i.id === id)?.name || id || "";
-const nodesFor = (tax, d) => tax.nodes.filter((n) => !d || tax.domain_nodes.some((p) => p.domain_id === d && p.node_id === n.id));
-const domainFor = (tax, n) => tax.domain_nodes.find((p) => p.node_id === n)?.domain_id;
+const nameOf = (items = [], id) => {
+  const found = items.find((i) => i.id === id);
+  return found?.discussion_label || found?.name || id || "";
+};
+const rawNameOf = (items = [], id) => items.find((i) => i.id === id)?.name || id || "";
+const nodesFor = (tax, d) => (tax?.nodes || []).filter((n) => !d || (tax?.domain_nodes || []).some((p) => p.domain_id === d && p.node_id === n.id));
+const domainFor = (tax, n) => (tax?.domain_nodes || []).find((p) => p.node_id === n)?.domain_id;
+const discussionDomainsFor = (tax) => {
+  const enabled = (tax?.domains || []).filter((d) => d.discussion_enabled === 1);
+  if (!enabled.length) return tax?.domains || [];
+  return [...enabled].sort((a, b) => (a.discussion_order ?? 100) - (b.discussion_order ?? 100));
+};
+const discussionNodesFor = (tax, domainId) => {
+  const list = nodesFor(tax, domainId);
+  const focused = list.filter((n) => n.scope === "both");
+  if (focused.length) return focused;
+  const nonTutorial = list.filter((n) => !n.id.endsWith("-tutorials"));
+  return nonTutorial.length ? nonTutorial : list;
+};
+
+const isTutorialResource = (item = {}) => {
+  if (typeof item.node_id === "string" && item.node_id.endsWith("-tutorials")) return true;
+  if ((item.node_ids || []).some((n) => typeof n === "string" && n.endsWith("-tutorials"))) return true;
+  return (item.tags || []).some((t) => /教程|tutorial/i.test(t?.name || ""));
+};
+
+const formatStars = (n) => {
+  if (n == null) return null;
+  if (n >= 100000) return Math.round(n / 1000) + "k";
+  if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+  return String(n);
+};
+
+const LANGUAGE_COLORS = {
+  Python: "#3572A5",
+  TypeScript: "#3178C6",
+  JavaScript: "#f1e05a",
+  Rust: "#dea584",
+  Go: "#00ADD8",
+  "C++": "#f34b7d",
+  C: "#555555",
+  Java: "#b07219",
+  Swift: "#F05138",
+  Kotlin: "#A97BFF",
+  Shell: "#89e051",
+  Vue: "#41b883",
+  "Jupyter Notebook": "#DA5B0B",
+  HTML: "#e34c26",
+  CSS: "#563d7c",
+  "C#": "#178600",
+  Dart: "#00B4AB",
+  Ruby: "#701516",
+  PHP: "#4F5D95",
+  Lua: "#000080",
+  Zig: "#ec915c"
+};
+
 const domainIcons = { agents: "bot", coding: "code", image: "image", video: "video", audio: "audio", knowledge: "book", models: "box", applications: "briefcase" };
-const paths = { home: "m3 10 9-7 9 7v11h-6v-7H9v7H3Z", search: "m21 21-5-5M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16", plus: "M12 5v14M5 12h14", arrow: "M5 12h14m-5-5 5 5-5 5", chevron: "m9 5 7 7-7 7", down: "m6 9 6 6 6-6", menu: "M3 6h18M3 12h18M3 18h18", close: "m6 6 12 12M6 18 18 6", bell: "M18 8a6 6 0 0 0-12 0c0 8-3 8-3 10h18c0-2-3-2-3-10M10 21h4", bookmark: "M6 3h12v18l-6-4-6 4Z", message: "M21 11a9 9 0 0 1-9 9H3l2-5a9 9 0 1 1 16-4Z", link: "m10 13 4-4m-6 7-2 2a4 4 0 0 1-6-6l4-4m12 8 2-2a4 4 0 0 0-6-6l-4 4", star: "m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z", book: "M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3ZM12 6v15", code: "m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18", image: "M3 3h18v18H3ZM3 17l6-6 4 4 3-3 5 5M8 7h.01", video: "M3 5h12v14H3Zm12 5 6-4v12l-6-4", audio: "M4 10v4m4-8v12m4-16v20m4-16v12m4-8v4", box: "m12 2 10 5v10l-10 5-10-5V7Zm0 10v10M2 7l10 5 10-5M7 4l10 5", briefcase: "M8 7V3h8v4M3 7h18v14H3Zm0 6h18m-11 0v3h4v-3", bot: "M5 7h14v13H5ZM12 3v4M2 11v5m20-5v5M9 11v2m6-2v2m-6 3h6", plug: "M8 3v6m8-6v6M5 9h14v4a7 7 0 0 1-14 0Zm7 11v3", grid: "M3 3h7v7H3Zm11 0h7v7h-7ZM3 14h7v7H3Zm11 0h7v7h-7Z", check: "m4 12 5 5L20 6", external: "M14 3h7v7m0-7L10 14M10 3H3v18h18v-7", thumb: "M7 10v11H2V10Zm0 0 6-8 3 2-2 6h6l2 3-3 8H7" };
-function Icon({ name = "grid", size = 19, ...props }) {
+const paths = {
+  home: "m3 10 9-7 9 7v11h-6v-7H9v7H3Z",
+  search: "m21 21-5-5M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16",
+  plus: "M12 5v14M5 12h14",
+  arrow: "M5 12h14m-5-5 5 5-5 5",
+  chevron: "m9 5 7 7-7 7",
+  down: "m6 9 6 6 6-6",
+  menu: "M3 6h18M3 12h18M3 18h18",
+  close: "m6 6 12 12M6 18 18 6",
+  bell: "M18 8a6 6 0 0 0-12 0c0 8-3 8-3 10h18c0-2-3-2-3-10M10 21h4",
+  bookmark: "M6 3h12v18l-6-4-6 4Z",
+  message: "M21 11a9 9 0 0 1-9 9H3l2-5a9 9 0 1 1 16-4Z",
+  link: "m10 13 4-4m-6 7-2 2a4 4 0 0 1-6-6l4-4m12 8 2-2a4 4 0 0 0-6-6l-4 4",
+  star: "m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z",
+  book: "M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3ZM12 6v15",
+  code: "m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18",
+  image: "M3 3h18v18H3ZM3 17l6-6 4 4 3-3 5 5M8 7h.01",
+  video: "M3 5h12v14H3Zm12 5 6-4v12l-6-4",
+  audio: "M4 10v4m4-8v12m4-16v20m4-16v12m4-8v4",
+  box: "m12 2 10 5v10l-10 5-10-5V7Zm0 10v10M2 7l10 5 10-5M7 4l10 5",
+  briefcase: "M8 7V3h8v4M3 7h18v14H3Zm0 6h18m-11 0v3h4v-3",
+  bot: "M5 7h14v13H5ZM12 3v4M2 11v5m20-5v5M9 11v2m6-2v2m-6 3h6",
+  plug: "M8 3v6m8-6v6M5 9h14v4a7 7 0 0 1-14 0Zm7 11v3",
+  grid: "M3 3h7v7H3Zm11 0h7v7h-7ZM3 14h7v7H3Zm11 0h7v7h-7Z",
+  check: "m4 12 5 5L20 6",
+  external: "M14 3h7v7m0-7L10 14M10 3H3v18h18v-7",
+  thumb: "M7 10v11H2V10Zm0 0 6-8 3 2-2 6h6l2 3-3 8H7",
+  fork: "M7 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM7 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM7 9v6m10-6c0 3-3 3-10 3",
+  scale: "M12 3v18M4 7h16M6 7l-3 7h6Zm12 0-3 7h6Z"
+};
+
+function Icon({ name = "grid", size = 18, ...props }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><path d={paths[name] || paths.grid} /></svg>;
 }
+
+function LanguageDot({ language }) {
+  if (!language) return null;
+  const color = LANGUAGE_COLORS[language] || "#6e7781";
+  return <span className="lang-badge"><i className="lang-dot" style={{ background: color }} />{language}</span>;
+}
+
+function ProviderBadge({ provider }) {
+  if (!provider) return null;
+  const isHf = provider === "huggingface";
+  return <span className={"provider-badge " + (isHf ? "hf" : "gh")}>{isHf ? "Hugging Face" : "GitHub"}</span>;
+}
+
 function Avatar({ item = {}, small = false }) {
   const [failed, setFailed] = useState(false);
-  return item.avatar_url && !failed ? <img className={"avatar" + (small ? " small" : "")} src={item.avatar_url} alt="" onError={() => setFailed(true)} /> : <span className={"avatar fallback" + (small ? " small" : "")} aria-hidden="true">{(item.author || item.display_name || "C").slice(0, 1)}</span>;
+  const img = useRef(null);
+  useEffect(() => {
+    if (img.current && img.current.complete && img.current.naturalWidth === 0) setFailed(true);
+  }, [item.avatar_url]);
+  const initial = (item.author || item.display_name || item.handle || "C").slice(0, 1);
+  return item.avatar_url && !failed
+    ? <img ref={img} className={"avatar" + (small ? " small" : "")} src={item.avatar_url} alt="" onError={() => setFailed(true)} />
+    : <span className={"avatar fallback" + (small ? " small" : "")} aria-hidden="true">{initial}</span>;
 }
-function ResourceIcon({ item, small = false }) {
+
+function ResourceIcon({ item, small = false, large = false }) {
   const [failed, setFailed] = useState(false);
-  return item.avatar_url && !failed ? <img className={"resource-icon" + (small ? " small" : "")} src={item.avatar_url} alt="" loading="lazy" onError={() => setFailed(true)} /> : <span className={"resource-icon" + (small ? " small" : "")}><Icon name="box" /></span>;
+  const img = useRef(null);
+  useEffect(() => {
+    if (img.current && img.current.complete && img.current.naturalWidth === 0) setFailed(true);
+  }, [item.avatar_url]);
+  const sizeClass = large ? " large" : small ? " small" : "";
+  const isHf = item.primary_provider === "huggingface";
+  return item.avatar_url && !failed
+    ? <img ref={img} className={"resource-icon" + sizeClass} src={item.avatar_url} alt="" loading="lazy" onError={() => setFailed(true)} />
+    : <span className={"resource-icon fallback-mark" + (isHf ? " hf-mark" : "") + sizeClass}>{isHf ? "HF" : (item.name || "R").slice(0, 2).toUpperCase()}</span>;
 }
+
 function DateLabel({ value }) {
-  return value ? <time dateTime={new Date(value * 1e3).toISOString()}>{new Date(value * 1e3).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })}</time> : null;
+  if (!value) return null;
+  const ms = typeof value === "number" ? value * 1e3 : Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const d = new Date(ms);
+  return <time dateTime={d.toISOString()}>{d.toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })}</time>;
 }
-function Empty({ title = "\u8FD9\u91CC\u8FD8\u6CA1\u6709\u5185\u5BB9", text = "\u4ECE\u4E00\u4E2A\u5177\u4F53\u95EE\u9898\u6216\u4E00\u6B21\u5B9E\u8DF5\u5F00\u59CB\u3002", href = "/publish", action = "\u53D1\u8D77\u8BA8\u8BBA" }) {
-  return <div className="empty"><Icon name="message" size={30} /><h3>{title}</h3><p>{text}</p>{href && <Link className="button" href={href}>{action}<Icon name="arrow" size={15} /></Link>}</div>;
+
+function Empty({ title = "这里还没有内容", text = "从一个具体问题或一次真实实践开始。", href = "/publish", action = "发布内容" }) {
+  return <div className="empty"><Icon name="message" size={28} /><h3>{title}</h3><p>{text}</p>{href && <Link className="button" href={href}>{action}<Icon name="arrow" size={14} /></Link>}</div>;
 }
+
 function Alert({ message }) {
   return message ? <p className="field-error" role="alert">{message}</p> : null;
 }
+
 function useRemote(path, enabled = true) {
   const [state, set] = useState({ loading: enabled, data: null, error: "" });
   const [tick, bump] = useState(0);
@@ -47,96 +170,159 @@ function useRemote(path, enabled = true) {
   }, [path, enabled, tick]);
   return { ...state, reload: () => bump((t) => t + 1) };
 }
+
 function Bookmark({ kind, id, initial = false }) {
   const c = useCommunity();
   const state = useRemote(queryPath("/me/state", { kind, id }), !!c.member);
   const [busy, setBusy] = useState(false);
   const active = state.data?.bookmarked ?? initial;
-  return <button className={"icon-button bookmark" + (active ? " on" : "")} title={active ? "\u53D6\u6D88\u6536\u85CF" : "\u6536\u85CF"} aria-label={active ? "\u53D6\u6D88\u6536\u85CF" : "\u6536\u85CF"} disabled={busy} onClick={async () => {
+  return <button className={"icon-button bookmark" + (active ? " on" : "")} title={active ? "取消收藏" : "收藏"} aria-label={active ? "取消收藏" : "收藏"} disabled={busy} onClick={async () => {
     if (!c.requireLogin()) return;
     setBusy(true);
     try {
       await api("/me/bookmarks", { method: active ? "DELETE" : "PUT", body: { kind, id } });
       state.reload();
-      c.toast(active ? "\u5DF2\u53D6\u6D88\u6536\u85CF" : "\u5DF2\u6536\u85CF");
+      c.toast(active ? "已取消收藏" : "已收藏");
     } catch (e) {
       c.toast(e.message);
     } finally {
       setBusy(false);
     }
-  }}><Icon name="bookmark" size={17} /></button>;
+  }}><Icon name="bookmark" size={16} /></button>;
 }
+
+function AuthorLink({ name, handle }) {
+  return handle ? <Link className="author-link" href={"/u/" + handle}>{name || handle}</Link> : <span>{name}</span>;
+}
+
 function TopicRow({ item }) {
   const { taxonomy } = useCommunity();
-  return <article className="topic-row"><Link className="avatar-link" href={"/topic/" + item.id}><Avatar item={item} /></Link><div className="topic-row-main"><div className="topic-row-title"><Link href={"/topic/" + item.id}>{item.title}</Link><span className="pill">{contentTypes[item.content_type] || "\u8BA8\u8BBA"}</span></div><div className="meta"><span>{item.author}</span><span>·</span><DateLabel value={item.published_at ?? item.created_at} /><span>·</span><Link href={"/node/" + item.node_id}>{nameOf(taxonomy.nodes, item.node_id)}</Link></div><p className="topic-summary">{item.body?.replace(/[#*`>]/g, "").slice(0, 220)}</p>{item.resources?.length > 0 && <div className="resource-links"><Icon name="link" size={13} />相关资源：{item.resources.map((r) => <Link className="resource-chip" key={r.id} href={"/resource/" + r.id}>{r.name}</Link>)}</div>}</div><Link className="reply-count" href={"/topic/" + item.id + "#replies"} aria-label={(item.reply_count || 0) + " \u6761\u56DE\u590D"}><Icon name="message" size={16} />{item.reply_count || 0}</Link></article>;
+  const summary = item.excerpt || item.body?.replace(/[#*`>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+  const replies = item.reply_count || 0;
+  return <article className="feed-row topic-row">
+    <Link className="avatar-link" href={item.handle ? "/u/" + item.handle : "/topic/" + item.id}><Avatar item={item} /></Link>
+    <div className="topic-row-main">
+      <div className="topic-row-title">
+        <span className={"pill kind-" + (item.content_type || "discussion")}>{contentTypes[item.content_type] || "讨论"}</span>
+        <Link href={"/topic/" + item.id}>{item.title}</Link>
+      </div>
+      {summary && <p className="topic-summary">{summary}</p>}
+      <div className="meta">
+        {item.node_id && <Link className="node-badge" href={"/node/" + item.node_id}>{nameOf(taxonomy.nodes, item.node_id)}</Link>}
+        <AuthorLink name={item.author} handle={item.handle} />
+        <DateLabel value={item.published_at ?? item.created_at} />
+        {item.helpful_count > 0 && <span className="helpful-inline"><Icon name="thumb" size={12} />{item.helpful_count}</span>}
+        {item.resources?.length > 0 && <span className="inline-resources">{item.resources.map((r) => <Link className="resource-chip" key={r.id} href={"/resource/" + r.id}>{r.name}</Link>)}</span>}
+      </div>
+    </div>
+    <Link className={"reply-pill" + (replies > 0 ? " has-replies" : "")} href={"/topic/" + item.id + "#replies"} aria-label={replies + " 条回复"}>{replies}</Link>
+  </article>;
 }
+
+function ResourceRow({ item }) {
+  const { taxonomy } = useCommunity();
+  const solutions = item.discussion_reference_count || 0;
+  const comments = item.comment_count || 0;
+  const tutorial = isTutorialResource(item);
+  const starsText = formatStars(item.stars);
+  const deltaText = item.star_delta_7d > 0 ? formatStars(item.star_delta_7d) : null;
+  const isHf = item.primary_provider === "huggingface";
+  const license = item.code_license || item.weights_license;
+  const showSlug = item.repo_full_name && item.repo_full_name.toLowerCase() !== (item.name || "").toLowerCase();
+  const hfKind = item.repo_full_name?.startsWith("spaces/") ? "HF Space" : item.repo_full_name?.startsWith("datasets/") ? "HF Dataset" : "HF Model";
+
+  return <article className="feed-row resource-row hg-row">
+    <Link className="avatar-link" href={"/resource/" + item.id}><ResourceIcon item={item} /></Link>
+    <div className="topic-row-main">
+      <div className="hg-title-line">
+        <Link className="hg-title" href={"/resource/" + item.id}>{item.name}</Link>
+        {showSlug && <span className="hg-slug">{item.repo_full_name}</span>}
+        {tutorial && <span className="pill kind-tutorial">教程</span>}
+        {item.archived && <span className="pill kind-archived">已归档</span>}
+      </div>
+      <p className="hg-summary">{item.summary || "开源项目与实践资料。"}</p>
+      <div className="hg-meta">
+        <LanguageDot language={item.language} />
+        {license && <span className="hg-license"><Icon name="scale" size={12} />{license}</span>}
+        {item.forks_count > 0 && <span className="hg-forks"><Icon name="fork" size={12} />{formatStars(item.forks_count)}</span>}
+        {item.node_id && <Link className="node-badge" href={"/node/" + item.node_id}>{rawNameOf(taxonomy.nodes, item.node_id)}</Link>}
+        {item.tags?.slice(0, 2).map((t) => <Link className="hg-tag" key={t.domain_id + ":" + t.tag_id} href={queryPath("/resources", { domain: t.domain_id, tag: t.tag_id })}>#{t.name}</Link>)}
+        {solutions > 0 && <Link className="practice-badge" href={"/resource/" + item.id}>{solutions} 篇方案</Link>}
+        {comments > 0 && <span>{comments} 条交流</span>}
+        <span className="hg-date"><DateLabel value={item.repo_pushed_at || item.published_at || item.created_at} /></span>
+      </div>
+    </div>
+    <div className="hg-stats-col">
+      {isHf ? <Link className="hg-hf-pill" href={"/resource/" + item.id}>{hfKind}</Link> : <Link className={"hg-star-box" + (starsText ? "" : " pending")} href={"/resource/" + item.id} title={item.stars != null ? item.stars.toLocaleString() + " Stars" : "GitHub Star 同步中"}>
+        <span className="hg-star-main"><Icon name="star" size={13} /><strong>{starsText ?? "同步中"}</strong></span>
+        {deltaText && <span className="hg-star-delta">+{deltaText} / 7日</span>}
+      </Link>}
+      <Bookmark kind="resource" id={item.id} />
+    </div>
+  </article>;
+}
+
 function ResourceCard({ item }) {
-  return <article className="resource-card"><div className="resource-card-heading"><ResourceIcon item={item} /><div><h3><Link href={"/resource/" + item.id}>{item.name}</Link></h3></div><Icon name="chevron" size={15} /></div><p>{item.summary || "\u67E5\u770B\u9879\u76EE\u4ECB\u7ECD\u4E0E\u793E\u533A\u8BA8\u8BBA\u3002"}</p><div className="resource-card-bottom"><div className="tags"><span className="tag">{resourceKinds[item.kind]}</span>{item.stars != null && <span className="tag">☆ {item.stars.toLocaleString()}</span>}</div><Bookmark kind="resource" id={item.id} /></div></article>;
+  const solutions = item.discussion_reference_count || 0;
+  const tutorial = isTutorialResource(item);
+  const starsText = formatStars(item.stars);
+  return <article className="resource-card">
+    <div className="resource-card-heading">
+      <ResourceIcon item={item} />
+      <div className="min-w-0">
+        <h3><Link href={"/resource/" + item.id}>{item.name}</Link></h3>
+        {item.repo_full_name && <span className="hg-slug">{item.repo_full_name}</span>}
+      </div>
+      <Bookmark kind="resource" id={item.id} />
+    </div>
+    <p>{item.summary || "查看项目资料与实践讨论。"}</p>
+    <div className="resource-card-bottom">
+      <div className="tags">
+        <LanguageDot language={item.language} />
+        {tutorial ? <span className="tag">教程</span> : <span className="tag">{resourceKinds[item.kind]}</span>}
+        {solutions > 0 && <span className="tag practice">{solutions} 方案</span>}
+        {starsText && <span className="tag hg-card-star">★ {starsText}</span>}
+      </div>
+    </div>
+  </article>;
 }
-function Resources({ items = [], three = false }) {
+
+function Resources({ items = [], three = false, list = false }) {
+  if (list) return <div className="feed-list">{items.map((r) => <ResourceRow key={r.id} item={r} />)}</div>;
   return <div className={"resource-grid" + (three ? " three" : "")}>{items.map((r) => <ResourceCard key={r.id} item={r} />)}</div>;
 }
-function safeHref(value) {
-  if (/^\/(?!\/)/.test(value) && !/[\\\u0000-\u001f]/.test(value)) return value;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-function inline(source) {
-  const pieces = [];
-  let cursor = 0;
-  const pattern = /\[([^\]]+)\]\(([^\s)]+)\)|`([^`\n]+)`|\*\*([^*]+)\*\*|(https:\/\/[^\s<>）)\]，。；！？]+)/g;
-  for (const match of source.matchAll(pattern)) {
-    pieces.push(source.slice(cursor, match.index));
-    const [, label, url, code, bold, raw] = match;
-    const href = url || raw ? safeHref((url || raw).replace(/[.,;]+$/, "")) : null;
-    pieces.push(href ? <a key={match.index} href={href} rel="ugc noreferrer">{label || raw}</a> : code ? <code key={match.index}>{code}</code> : bold ? <strong key={match.index}>{bold}</strong> : match[0]);
-    cursor = match.index + match[0].length;
-  }
-  pieces.push(source.slice(cursor));
-  return pieces;
-}
-function Markdown({ text = "" }) {
-  const sections = text.split(/(^```[^\n]*\n[\s\S]*?^```\s*$)/m);
-  return <div className="prose">{sections.flatMap((section, group) => {
-    if (section.startsWith("```")) return <pre key={group}><code>{section.replace(/^```[^\n]*\n|\n```\s*$/g, "")}</code></pre>;
-    return section.trim().split(/\n\s*\n/).filter(Boolean).map((block, index) => {
-      const key = group + ":" + index;
-      if (/^#{1,3} /.test(block)) return <h3 key={key}>{inline(block.replace(/^#{1,3} /, ""))}</h3>;
-      const lines = block.split("\n");
-      if (lines.every((line) => /^[-*] /.test(line))) return <ul key={key}>
-        {lines.map((line, i) => <li key={i}>{inline(line.slice(2))}</li>)}</ul>;
-      if (lines.every((line) => /^\d+\. /.test(line))) return <ol key={key}>
-        {lines.map((line, i) => <li key={i}>{inline(line.replace(/^\d+\. /, ""))}</li>)}</ol>;
-      if (lines.every((line) => /^> /.test(line))) return <blockquote key={key}>{inline(lines.map((line) => line.slice(2)).join("\n"))}</blockquote>;
-      return <p key={key}>{inline(block)}</p>;
-    });
-  })}</div>;
-}
+
 export {
   Alert,
+  AuthorLink,
   Avatar,
   Bookmark,
   CommunityContext,
   DateLabel,
   Empty,
   Icon,
+  LanguageDot,
   Link,
   Markdown,
+  ProviderBadge,
   ResourceCard,
   ResourceIcon,
+  ResourceRow,
   Resources,
   TopicRow,
   contentTypes,
+  discussionDomainsFor,
+  discussionNodesFor,
   domainFor,
   domainIcons,
+  formatStars,
+  isTutorialResource,
   nameOf,
   nodesFor,
   queryPath,
+  rawNameOf,
   resourceKinds,
+  resourceProviders,
   useCommunity,
   useRemote
 };

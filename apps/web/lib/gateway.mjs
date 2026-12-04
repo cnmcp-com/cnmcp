@@ -3,7 +3,7 @@ const auth = new Map([['/auth/github/start','GET'],['/auth/github/callback','GET
 
 export function upstreamHeaders(source) {
   const result = new Headers();
-  for (const name of ['content-type', 'origin', 'idempotency-key']) {
+  for (const name of ['content-type', 'origin', 'idempotency-key', 'if-none-match']) {
     if (source.has(name)) result.set(name, source.get(name));
   }
   const cookies = (source.get('cookie') || '').split(';').map(value => value.trim())
@@ -14,7 +14,7 @@ export function upstreamHeaders(source) {
 
 export function browserResponse(response) {
   const headers = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-  for (const name of ['content-type','location']) {
+  for (const name of ['content-type','location','etag','content-length','content-security-policy']) {
     if (response.headers.has(name)) headers.set(name, response.headers.get(name));
   }
   for (const cookie of response.headers.getSetCookie()) {
@@ -30,5 +30,6 @@ export function browserResponse(response) {
 
 export function targetPath(path, method) {
   if (auth.get(path) === method || (path === '/health' && method === 'GET')) return path;
+  if (/^\/api\/v1\/media\/images\/[a-f0-9-]{36}\.(png|jpg|webp)$/.test(path) && ['GET','HEAD'].includes(method)) return path.slice(4);
   return /^\/api\/v1\/[\w-]+(?:\/[\w-]+){0,4}$/.test(path) ? path.slice(4) : null;
 }
