@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api } from "../lib/client.mjs";
-import { Link, Icon, Avatar, TopicRow, ResourceRow, DateLabel, Alert, Empty, useCommunity, useRemote, queryPath } from "./shared.jsx";
+import { Link, Icon, Breadcrumbs, Avatar, TopicRow, ResourceRow, DateLabel, Alert, Empty, labelOf, useCommunity, useRemote, queryPath } from "./shared.jsx";
 
 function PublicProfile({ data, params }) {
   const { profile, tab, list } = data;
@@ -11,6 +11,7 @@ function PublicProfile({ data, params }) {
     ["replies", "参与的回复 (" + (profile.reply_count || 0) + ")"]
   ];
   return <div className="profile-page">
+    <Breadcrumbs items={[{ label: "首页", href: "/" }, { label: "实践者主页" }, { label: profile.display_name, current: true }]} />
     <section className="profile-hero-card">
       <div className="profile-heading">
         <Avatar item={profile} />
@@ -19,7 +20,7 @@ function PublicProfile({ data, params }) {
           <p className="muted">{"@" + profile.handle} · 加入于 <DateLabel value={profile.created_at} /></p>
           {profile.bio && <p className="profile-bio">{profile.bio}</p>}
           {profile.top_nodes?.length > 0 && <div className="profile-skills">
-            {profile.top_nodes.map((n) => <Link className="node-badge" key={n.id} href={"/node/" + n.id}>{n.discussion_label || n.name}</Link>)}
+            {profile.top_nodes.map((n) => <Link className="node-badge" key={n.id} href={"/node/" + n.id}>{labelOf(n)}</Link>)}
           </div>}
         </div>
       </div>
@@ -60,10 +61,14 @@ function MemberPage({ params }) {
   const actual = Object.hasOwn(tabs, tab) ? tab : "bookmarks";
   const rows = useRemote(queryPath("/me/" + actual, { page: params.page }), !!c.member), resources = useRemote("/me/discoveries", !!c.member && actual === "topics");
   if (!c.ready) return <p className="loading">正在加载个人内容…</p>;
-  if (!c.member) return <Empty title="收藏你的工具，留下你的实践" text="使用 GitHub 登录，继续浏览自己的内容。" href={c.login} action="使用 GitHub 登录" />;
+  if (!c.member) return <>
+    <Breadcrumbs items={[{ label: "首页", href: "/" }, { label: "个人中心", current: true }]} />
+    <Empty title="收藏你的工具，留下你的实践" text="使用 GitHub 登录，管理收藏、草稿与关注内容。" href={c.directGithubLogin || c.login} action="使用 GitHub 登录" />
+  </>;
   const items = [...rows.data?.items || [], ...actual === "topics" ? (resources.data?.items || []).map((r) => ({ ...r, resource_id: r.id, title: r.name })) : []];
   const path = (item) => actual === "drafts" ? queryPath(item.kind === "resource" ? "/publish-resource" : "/publish", { draft: item.id }) : actual === "followed-nodes" ? "/node/" + item.id : "/topic/" + (item.topic_id || item.id);
   return <>
+    <Breadcrumbs items={[{ label: "首页", href: "/" }, { label: "个人中心", current: true }]} />
     <div className="profile-heading">
       <Avatar item={c.member} />
       <div>
@@ -102,6 +107,7 @@ function MemberPage({ params }) {
 function Notifications() {
   const c = useCommunity(), rows = useRemote("/me/notifications", !!c.member);
   return <>
+    <Breadcrumbs items={[{ label: "首页", href: "/" }, { label: "个人中心", href: "/me" }, { label: "通知", current: true }]} />
     <div className="page-intro">
       <div><h1>通知</h1></div>
       {c.member && <button className="button" onClick={async () => {
@@ -109,7 +115,7 @@ function Notifications() {
         catch (e) { c.toast(e.message); }
       }}>全部标为已读</button>}
     </div>
-    {!c.ready || rows.loading ? <p className="loading">正在加载…</p> : !c.member ? <Empty title="登录后查看通知" href={c.login} action="使用 GitHub 登录" /> : rows.error ? <Alert message={rows.error} /> : !rows.data?.items.length ? <Empty title="暂时没有新通知" text="关注讨论，及时看到新的回应。" href="/topics" action="浏览讨论" /> : <div className="personal-list">
+    {!c.ready || rows.loading ? <p className="loading">正在加载…</p> : !c.member ? <Empty title="登录后查看通知" href={c.directGithubLogin || c.login} action="使用 GitHub 登录" /> : rows.error ? <Alert message={rows.error} /> : !rows.data?.items.length ? <Empty title="暂时没有新通知" text="关注讨论，及时看到新的回应。" href="/topics" action="浏览讨论" /> : <div className="personal-list">
       {rows.data.items.map((n) => <article key={n.id} className={"personal-row" + (!n.read_at ? " unread" : "")}>
         <Icon name="bell" />
         <div>
@@ -129,8 +135,9 @@ function Settings() {
   const c = useCommunity();
   const [busy, setBusy] = useState(false);
   return <div className="settings-page">
+    <Breadcrumbs items={[{ label: "首页", href: "/" }, { label: "个人中心", href: "/me" }, { label: "账号设置", current: true }]} />
     <div className="page-intro"><div><h1>账号设置</h1></div></div>
-    {!c.ready ? <p className="loading">正在加载…</p> : !c.member ? <Empty title="登录后管理账号" href={c.login} action="使用 GitHub 登录" /> : <>
+    {!c.ready ? <p className="loading">正在加载…</p> : !c.member ? <Empty title="登录后管理账号" href={c.directGithubLogin || c.login} action="使用 GitHub 登录" /> : <>
       <div className="settings-card"><Avatar item={c.member} /><div><h2>{c.member.display_name}</h2><p>{"@" + c.member.handle}</p><p className="muted">通过 GitHub 登录</p></div></div>
       <div className="settings-card">
         <div><h3>显示主题</h3><p className="muted">选择你习惯的阅读背景。</p></div>

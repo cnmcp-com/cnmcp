@@ -54,13 +54,21 @@ var stdin_default = { async fetch(request, env) {
     return r.json();
   };
   try {
-    const page = await routeData(url, load), html = renderToString(<App page={page} />);
+    const hasSession = (request.headers.get("cookie") || "").split(";").some((c) => c.trim().startsWith("__Host-cnmcp_session="));
+    const page = { ...(await routeData(url, load)), hasSession }, html = renderToString(<App page={page} />);
     const privatePage = ["me", "notifications", "settings", "publish", "publish-resource", "search", "login"].includes(page.section);
     const text = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>' + escape(page.title) + ' \xB7 CNMCP</title><meta name="description" content="' + escape(page.description) + '"/><link rel="canonical" href="https://www.cnmcp.com' + escape(path) + '"/><meta name="robots" content="' + (privatePage ? "noindex,follow" : "index,follow") + '"/><link rel="icon" type="image/svg+xml" href="/cnmcp-icon.svg"/><link rel="stylesheet" href="' + assets.stylesheet + '"/></head><body><div id="root">' + html + '</div><script id="cnmcp-page" type="application/json">' + safeJson(page) + '<\/script><script src="' + assets.client + '" defer><\/script></body></html>';
     return new Response(request.method === "HEAD" ? null : text, { headers: { ...baseHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
   } catch (e) {
     const status = [400, 404].includes(e.status) ? e.status : 503;
-    return new Response('<!doctype html><html lang="zh-CN"><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>CNMCP</title><main style="max-width:640px;margin:15vh auto;font-family:sans-serif;padding:24px"><h1>' + { 400: "\u7B5B\u9009\u6761\u4EF6\u65E0\u6548", 404: "\u9875\u9762\u4E0D\u5B58\u5728", 503: "\u793E\u533A\u6682\u65F6\u65E0\u6CD5\u52A0\u8F7D" }[status] + '</h1><p>\u8BF7\u7A0D\u540E\u91CD\u8BD5\uFF0C\u6216\u8FD4\u56DE\u9996\u9875\u7EE7\u7EED\u6D4F\u89C8\u3002</p><a href="/">\u8FD4\u56DE\u9996\u9875</a></main></html>', { status, headers: { ...baseHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+    const titles = { 400: "筛选条件无效", 404: "页面不存在", 503: "社区暂时无法加载" };
+    const descriptions = {
+      400: "当前链接包含不支持的筛选或分页参数，请返回对应栏目重新选择。",
+      404: "你访问的链接可能已变更或输入有误。可以直接搜索项目与方案，或从下方入口继续浏览。",
+      503: "社区服务正在响应中，请稍后刷新重试，或返回首页继续浏览。"
+    };
+    const errorHtml = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex"/><title>' + titles[status] + ' \xB7 CNMCP</title><link rel="icon" type="image/svg+xml" href="/cnmcp-icon.svg"/><link rel="stylesheet" href="' + assets.stylesheet + '"/></head><body><header class="header"><div class="header-inner"><div class="header-left"><a class="brand" href="/"><img src="/cnmcp-icon.svg" width="30" height="30" alt=""/><strong>CNMCP</strong></a><form class="global-search" action="/search" role="search"><input name="q" aria-label="搜索方案、开源项目或教程" placeholder="搜索方案、开源项目或教程…" maxlength="150"/></form></div><nav class="top-nav" aria-label="主导航"><a href="/">首页</a><a href="/topics">方案讨论</a><a href="/resources">资源库</a><a href="/tutorials">教程</a><a href="/domains">节点导航</a></nav><div class="header-actions"><a class="header-login" href="/login">登录</a><a class="button primary publish-top" href="/publish"><span>发主题</span></a></div></div></header><div class="app-shell"><main class="workspace"><section class="error-state-card"><span class="error-code">' + status + '</span><h1>' + titles[status] + '</h1><p>' + descriptions[status] + '</p><form class="search-page-form" action="/search" role="search"><input name="q" aria-label="搜索关键词" placeholder="输入项目名称、MCP、RAG、工作流…" maxlength="150"/><button class="button primary">搜索</button></form><div class="error-actions"><a class="button primary" href="/">返回首页</a><a class="button" href="/resources">浏览资源库</a><a class="button" href="/domains">节点导航</a></div></section></main></div></body></html>';
+    return new Response(request.method === "HEAD" ? null : errorHtml, { status, headers: { ...baseHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
   }
 } };
 export {

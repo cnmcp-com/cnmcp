@@ -153,3 +153,79 @@ test('image proxy accepts binary uploads and preserves public cache validators',
   assert.equal((await worker.fetch(new Request(url,{method:'HEAD'}),e)).body,null);
   assert.equal((await worker.fetch(new Request(url,{headers:{'if-none-match':'"image"'}}),e)).status,304);
 });
+
+test('unified navigation, breadcrumbs, single taxonomy naming, SSR discussions, CJK autolinks, and styled 404 work', async () => {
+  const customEnv = {
+    COMMUNITY: {
+      async fetch(request) {
+        const u = new URL(request.url);
+        if (u.pathname === '/v1/resources/res-1/discussions') {
+          return Response.json({
+            items: [{
+              id: 'sol-1', title: '企业内部数据库接入 MCP 实战', excerpt: '完整配置步骤',
+              content_type: 'solution', domain_id: 'agents', node_id: 'mcp',
+              author: '林远', handle: 'linyuan', published_at: 1796000000, reply_count: 2, resources: []
+            }]
+          });
+        }
+        if (u.pathname === '/v1/topics/sol-1') {
+          return Response.json({
+            id: 'sol-1', title: '企业内部数据库接入 MCP 实战',
+            body: '文档：https://google.github.io/agentmesh/docs/。后续测试文字',
+            content_type: 'solution', domain_id: 'agents', node_id: 'mcp',
+            author: '林远', author_id: 'u1', handle: 'linyuan',
+            published_at: 1796000000, created_at: 1796000000, updated_at: 1796000000,
+            reply_count: 0, resources: [], replies: []
+          });
+        }
+        return env.COMMUNITY.fetch(request);
+      }
+    }
+  };
+
+  // 1. Node page: unified taxonomy label everywhere (no split between discussion_label and raw name), breadcrumbs, active '节点导航'
+  const nodeHtml = await (await worker.fetch(new Request('https://www.cnmcp.com/node/mcp'), customEnv)).text();
+  const nodeRendered = nodeHtml.slice(0, nodeHtml.indexOf('<script id="cnmcp-page"'));
+  assert.match(nodeRendered, /aria-label="面包屑导航"/);
+  assert.match(nodeRendered, /MCP 与软件连接/);
+  assert.doesNotMatch(nodeRendered, /MCP 工具与接入/);
+  assert.match(nodeRendered, /href="\/domains"[^>]*class="active"/);
+  assert.match(nodeHtml, /"hasSession":false/);
+
+  // 2. Session cookie presence sets hasSession: true
+  const authedHtml = await (await worker.fetch(new Request('https://www.cnmcp.com/', {
+    headers: { cookie: '__Host-cnmcp_session=' + 'a'.repeat(64) }
+  }), customEnv)).text();
+  assert.match(authedHtml, /"hasSession":true/);
+
+  // 3. Resource detail page: breadcrumbs, active '资源库', SSR-preloaded related discussions (no loading spinner), Fork label
+  const resHtml = await (await worker.fetch(new Request('https://www.cnmcp.com/resource/res-1'), customEnv)).text();
+  const resRendered = resHtml.slice(0, resHtml.indexOf('<script id="cnmcp-page"'));
+  assert.match(resRendered, /href="\/resources"[^>]*class="active"/);
+  assert.match(resRendered, /aria-label="面包屑导航"/);
+  assert.match(resRendered, /自动化方案/);
+  assert.match(resRendered, /MCP 与软件连接/);
+  assert.match(resRendered, /企业内部数据库接入 MCP 实战/);
+  assert.doesNotMatch(resRendered, /正在加载关联方案/);
+
+  // 4. Topic detail page: breadcrumbs, active '方案讨论', CJK punctuation split out of bare autolink href
+  const topicHtml = await (await worker.fetch(new Request('https://www.cnmcp.com/topic/sol-1'), customEnv)).text();
+  const topicRendered = topicHtml.slice(0, topicHtml.indexOf('<script id="cnmcp-page"'));
+  assert.match(topicRendered, /href="\/topics"[^>]*class="active"/);
+  assert.match(topicRendered, /href="https:\/\/google\.github\.io\/agentmesh\/docs\/"/);
+  assert.doesNotMatch(topicRendered, /href="https:\/\/google\.github\.io\/agentmesh\/docs\/。/);
+
+  // 5. Guest publish page shows template preview and 1-click GitHub login
+  const pubHtml = await (await worker.fetch(new Request('https://www.cnmcp.com/publish?type=question'), customEnv)).text();
+  const pubRendered = pubHtml.slice(0, pubHtml.indexOf('<script id="cnmcp-page"'));
+  assert.match(pubRendered, /「求助」写作骨架预览/);
+  assert.match(pubRendered, /href="\/auth\/github\/start\?return=/);
+
+  // 6. 404 page renders styled app header, search form, and navigation links
+  const res404 = await worker.fetch(new Request('https://www.cnmcp.com/this-does-not-exist'), customEnv);
+  assert.equal(res404.status, 404);
+  const html404 = await res404.text();
+  assert.match(html404, /rel="stylesheet" href="\/assets\//);
+  assert.match(html404, /class="error-state-card"/);
+  assert.match(html404, /浏览资源库/);
+});

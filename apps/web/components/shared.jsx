@@ -7,13 +7,23 @@ import { Markdown } from "./markdown.jsx";
 
 const CommunityContext = createContext(null);
 const useCommunity = () => useContext(CommunityContext);
+const labelOf = (item) => item?.discussion_label || item?.name || "";
 const nameOf = (items = [], id) => {
   const found = items.find((i) => i.id === id);
-  return found?.discussion_label || found?.name || id || "";
+  return labelOf(found) || id || "";
 };
-const rawNameOf = (items = [], id) => items.find((i) => i.id === id)?.name || id || "";
+const rawNameOf = nameOf;
 const nodesFor = (tax, d) => (tax?.nodes || []).filter((n) => !d || (tax?.domain_nodes || []).some((p) => p.domain_id === d && p.node_id === n.id));
+const orderedNodesFor = (tax, domainId) => {
+  const rank = (n) => n.scope === "both" ? 0 : (n.scope === "tutorial" || n.id.endsWith("-tutorials")) ? 2 : 1;
+  return [...nodesFor(tax, domainId)].sort((a, b) => rank(a) - rank(b) || (a.sort_order ?? 0) - (b.sort_order ?? 0));
+};
 const domainFor = (tax, n) => (tax?.domain_nodes || []).find((p) => p.node_id === n)?.domain_id;
+const allOrderedDomains = (tax) => {
+  const focus = discussionDomainsFor(tax);
+  const rest = (tax?.domains || []).filter((d) => !focus.some((f) => f.id === d.id));
+  return [...focus, ...rest];
+};
 const discussionDomainsFor = (tax) => {
   const enabled = (tax?.domains || []).filter((d) => d.discussion_enabled === 1);
   if (!enabled.length) return tax?.domains || [];
@@ -153,6 +163,22 @@ function Alert({ message }) {
   return message ? <p className="field-error" role="alert">{message}</p> : null;
 }
 
+function Breadcrumbs({ items = [] }) {
+  const valid = items.filter((item) => item && item.label);
+  if (!valid.length) return null;
+  return <nav className="breadcrumb" aria-label="面包屑导航">
+    {valid.map((item, idx) => {
+      const last = idx === valid.length - 1;
+      return <span className="crumb-item" key={(item.href || item.label) + ":" + idx}>
+        {idx > 0 && <Icon name="chevron" size={12} className="crumb-sep" />}
+        {item.href && !item.current
+          ? <Link href={item.href}>{item.label}</Link>
+          : <span className="crumb-current" aria-current={last ? "page" : void 0}>{item.label}</span>}
+      </span>;
+    })}
+  </nav>;
+}
+
 function useRemote(path, enabled = true) {
   const [state, set] = useState({ loading: enabled, data: null, error: "" });
   const [tick, bump] = useState(0);
@@ -244,8 +270,8 @@ function ResourceRow({ item }) {
       <div className="hg-meta">
         <LanguageDot language={item.language} />
         {license && <span className="hg-license"><Icon name="scale" size={12} />{license}</span>}
-        {item.forks_count > 0 && <span className="hg-forks"><Icon name="fork" size={12} />{formatStars(item.forks_count)}</span>}
-        {item.node_id && <Link className="node-badge" href={"/node/" + item.node_id}>{rawNameOf(taxonomy.nodes, item.node_id)}</Link>}
+        {item.forks_count > 0 && <span className="hg-forks" title={"Fork 数 " + item.forks_count.toLocaleString()}><Icon name="fork" size={12} />{formatStars(item.forks_count)} Fork</span>}
+        {item.node_id && <Link className="node-badge" href={"/node/" + item.node_id}>{nameOf(taxonomy.nodes, item.node_id)}</Link>}
         {item.tags?.slice(0, 2).map((t) => <Link className="hg-tag" key={t.domain_id + ":" + t.tag_id} href={queryPath("/resources", { domain: t.domain_id, tag: t.tag_id })}>#{t.name}</Link>)}
         {solutions > 0 && <Link className="practice-badge" href={"/resource/" + item.id}>{solutions} 篇方案</Link>}
         {comments > 0 && <span>{comments} 条交流</span>}
@@ -297,6 +323,7 @@ export {
   AuthorLink,
   Avatar,
   Bookmark,
+  Breadcrumbs,
   CommunityContext,
   DateLabel,
   Empty,
@@ -310,6 +337,7 @@ export {
   ResourceRow,
   Resources,
   TopicRow,
+  allOrderedDomains,
   contentTypes,
   discussionDomainsFor,
   discussionNodesFor,
@@ -317,8 +345,10 @@ export {
   domainIcons,
   formatStars,
   isTutorialResource,
+  labelOf,
   nameOf,
   nodesFor,
+  orderedNodesFor,
   queryPath,
   rawNameOf,
   resourceKinds,

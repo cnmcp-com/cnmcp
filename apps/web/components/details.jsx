@@ -2,10 +2,10 @@
 import { useState } from "react";
 import { api } from "../lib/client.mjs";
 import {
-  Link, Icon, AuthorLink, Avatar, ResourceIcon, Resources, TopicRow,
+  Link, Icon, Breadcrumbs, AuthorLink, Avatar, ResourceIcon, Resources, TopicRow,
   LanguageDot, ProviderBadge, Markdown, Bookmark, DateLabel, Alert, Empty,
-  contentTypes, resourceKinds, formatStars, isTutorialResource,
-  useCommunity, useRemote, queryPath, nameOf, rawNameOf
+  contentTypes, domainFor, resourceKinds, formatStars, isTutorialResource,
+  useCommunity, useRemote, queryPath, labelOf, nameOf
 } from "./shared.jsx";
 
 function Discussion({ kind, item, params }) {
@@ -61,7 +61,7 @@ function Discussion({ kind, item, params }) {
           <button className="button primary" disabled={busy}>{busy ? "正在发布…" : topic ? "发布回复" : "发布评论"}</button>
         </div>
         <Alert message={error} />
-        {!c.member && c.ready && <p className="muted"><Link href={c.login}>使用 GitHub 登录后参与讨论</Link></p>}
+        {!c.member && c.ready && <p className="muted"><a href={c.directGithubLogin || c.login}>使用 GitHub 登录后参与讨论</a></p>}
       </div>
     </form>
     {rows?.map((row, idx) => <article className="reply" key={row.id}>
@@ -183,12 +183,16 @@ function Detail({ kind, item, params }) {
   const c = useCommunity(), resource = kind === "resource";
   const [view, setView] = useState("overview"), [busy, setBusy] = useState(false);
   const state = useRemote(queryPath("/me/state", { kind, id: item.id }), !!c.member);
-  const related = useRemote("/resources/" + item.id + "/discussions", resource);
+  const hasPreloadedRelated = resource && Array.isArray(item.related_discussions);
+  const related = useRemote("/resources/" + item.id + "/discussions", resource && !hasPreloadedRelated);
   const external = item.sources?.find((s) => s.is_primary) || item.sources?.[0];
   const provider = external?.provider || item.primary_provider;
   const isHf = provider === "huggingface";
   const tutorial = resource && isTutorialResource(item);
   const license = item.code_license || item.weights_license;
+  const resolvedDomainId = item.domain_id || domainFor(c.taxonomy, item.node_id);
+  const domainObj = resolvedDomainId ? c.taxonomy.domains.find((d) => d.id === resolvedDomainId) : null;
+  const nodeObj = item.node_id ? c.taxonomy.nodes.find((n) => n.id === item.node_id) : null;
 
   async function toggle(action, active) {
     if (!c.requireLogin()) return;
@@ -211,11 +215,24 @@ function Detail({ kind, item, params }) {
     } catch { c.toast("请复制地址栏中的链接"); }
   };
 
-  const relatedItems = related.data?.items || [];
-  const relatedCount = related.data ? relatedItems.length : (item.discussion_reference_count || 0);
+  const relatedLoading = !hasPreloadedRelated && related.loading;
+  const relatedItems = hasPreloadedRelated ? item.related_discussions : (related.data?.items || []);
+  const relatedCount = hasPreloadedRelated ? relatedItems.length : related.data ? relatedItems.length : (item.discussion_reference_count || 0);
+  const hasUsage = Boolean(item.usage || item.github_readme?.use_cases?.length);
+  const publishSolutionHref = queryPath("/publish", { domain: resolvedDomainId, node: item.node_id, resource: item.id, type: "solution" });
+
+  const crumbs = [
+    { label: "首页", href: "/" },
+    resource
+      ? (tutorial ? { label: "实战教程", href: "/tutorials" } : { label: "资源库", href: "/resources" })
+      : { label: "方案讨论", href: "/topics" },
+    domainObj && { label: labelOf(domainObj), href: "/domain/" + domainObj.id },
+    nodeObj && { label: labelOf(nodeObj), href: "/node/" + nodeObj.id }
+  ];
 
   return <div className="page-grid detail-grid">
     <div className="main-column">
+      <Breadcrumbs items={crumbs} />
       {resource ? <>
         <section className="hg-detail-hero">
           <div className="hg-hero-top">
@@ -236,7 +253,7 @@ function Detail({ kind, item, params }) {
           <div className="resource-primary-actions">
             {external && <a className="button primary" href={external.canonical_url} target="_blank" rel="noreferrer">{isHf ? "访问 Hugging Face" : "访问 GitHub 仓库"}<Icon name="external" size={14} /></a>}
             {item.homepage && <a className="button" href={item.homepage} target="_blank" rel="noreferrer">项目官网<Icon name="external" size={14} /></a>}
-            <Link className="button" href={queryPath("/publish", { domain: item.domain_id, node: item.node_id, resource: item.id, type: "solution" })}>写一篇使用方案<Icon name="plus" size={14} /></Link>
+            <Link className="button" href={publishSolutionHref}>写一篇使用方案<Icon name="plus" size={14} /></Link>
           </div>
           <div className="hg-metrics-strip">
             <div className="hg-metric-cell">
@@ -254,11 +271,13 @@ function Detail({ kind, item, params }) {
               {item.language && license && <small>{license}</small>}
             </div>
             <div className="hg-metric-cell">
-              <span className="hg-metric-label">Fork / 最近更新</span>
+              <span className="hg-metric-label">{item.forks_count != null ? "Fork / 最近更新" : "最近更新"}</span>
               <strong className="hg-metric-val">
                 {item.forks_count != null ? formatStars(item.forks_count) + " Forks" : <DateLabel value={item.repo_pushed_at || item.updated_at} />}
               </strong>
-              {item.forks_count != null && <small>更新于 <DateLabel value={item.repo_pushed_at || item.updated_at} /></small>}
+              {item.forks_count != null
+                ? <small>更新于 <DateLabel value={item.repo_pushed_at || item.updated_at} /></small>
+                : <small>收录于 <DateLabel value={item.published_at ?? item.created_at} /></small>}
             </div>
             <div className="hg-metric-cell">
               <span className="hg-metric-label">社区实践</span>
@@ -278,12 +297,26 @@ function Detail({ kind, item, params }) {
 
         {view === "overview" && <div className="resource-overview">
           <h2>项目简介</h2>
-          <p>{item.github_readme?.introduction || item.summary || "项目资料正在整理。"}</p>
-          <h2>可以用来做什么</h2>
-          {item.usage ? <Markdown text={item.usage} /> : item.github_readme?.use_cases?.length ? <ul>{item.github_readme.use_cases.map((u) => <li key={u}>{u}</li>)}</ul> : <p className="muted">尚未补充具体用途，可查看项目说明。</p>}
-          <h2>使用条件与边界</h2>
-          <Markdown text={item.requirements || "请以原项目的环境、费用与许可要求为准。"} />
+          <Markdown text={item.github_readme?.introduction || item.summary || "项目资料正在整理。"} />
+          {hasUsage && <>
+            <h2>可以用来做什么</h2>
+            {item.usage ? <Markdown text={item.usage} /> : <ul>{item.github_readme.use_cases.map((u) => <li key={u}>{u}</li>)}</ul>}
+          </>}
+          {item.requirements && <>
+            <h2>使用条件与边界</h2>
+            <Markdown text={item.requirements} />
+          </>}
           {item.overview_markdown && <><h2>项目导读</h2><Markdown text={item.overview_markdown} /></>}
+          {!item.usage && !item.overview_markdown && <div className="guide-missing-note">
+            <div>
+              <strong>中文实战接入指南待补充</strong>
+              <p>当前展示为仓库同步简介。如果你在真实项目里接入过它，欢迎补充安装配置、支持环境或踩坑边界。</p>
+            </div>
+            <div className="guide-missing-actions">
+              <Link className="button small primary" href={publishSolutionHref}>分享接入方案</Link>
+              {external && <a className="button small" href={external.canonical_url} target="_blank" rel="noreferrer">查看原仓库 README<Icon name="external" size={13} /></a>}
+            </div>
+          </div>}
 
           <StarChart item={item} />
 
@@ -292,15 +325,15 @@ function Detail({ kind, item, params }) {
               <h2>围绕这个项目的方案与讨论 ({relatedCount})</h2>
               {relatedCount > 0 && <button className="text-button" onClick={() => setView("discussions")}>查看全部</button>}
             </div>
-            {related.loading ? <p className="loading">正在加载关联方案…</p> : relatedItems.length > 0
+            {relatedLoading ? <p className="loading">正在加载关联方案…</p> : relatedItems.length > 0
               ? <div className="feed-list">{relatedItems.slice(0, 3).map((t) => <TopicRow item={t} key={t.id} />)}</div>
-              : <p className="muted">还没有围绕这个项目的方案，<Link href={queryPath("/publish", { domain: item.domain_id, node: item.node_id, resource: item.id, type: "solution" })}>来分享第一篇用法</Link>。</p>}
+              : <p className="muted">还没有围绕这个项目的方案，<Link href={publishSolutionHref}>来分享第一篇用法</Link>。</p>}
           </section>
 
           <Report kind={kind} id={item.id} />
         </div>}
 
-        {view === "discussions" && (related.loading ? <p className="loading">正在加载关联方案…</p> : related.error ? <Alert message={related.error} /> : relatedItems.length ? <div className="feed-list">{relatedItems.map((t) => <TopicRow item={t} key={t.id} />)}</div> : <Empty title="还没有相关方案" text="分享这个项目在你的任务中是怎样发挥作用的。" href={queryPath("/publish", { domain: item.domain_id, node: item.node_id, resource: item.id, type: "solution" })} />)}
+        {view === "discussions" && (relatedLoading ? <p className="loading">正在加载关联方案…</p> : related.error ? <Alert message={related.error} /> : relatedItems.length ? <div className="feed-list">{relatedItems.map((t) => <TopicRow item={t} key={t.id} />)}</div> : <Empty title="还没有相关方案" text="分享这个项目在你的任务中是怎样发挥作用的。" href={publishSolutionHref} />)}
         {view === "comments" && <Discussion {...{ kind, item, params }} />}
       </> : <article className="article">
         <div className="article-kicker">
@@ -350,8 +383,8 @@ function Detail({ kind, item, params }) {
           {item.stars_observed_at && <div><dt>Star 同步</dt><dd><DateLabel value={item.stars_observed_at} /></dd></div>}
         </dl>
         {item.node_id && <div className="hg-rail-nodes">
-          <Link className="related-node" href={"/node/" + item.node_id}>{rawNameOf(c.taxonomy.nodes, item.node_id)}<Icon name="chevron" size={13} /></Link>
-          {item.node_ids?.filter((n) => n !== item.node_id).map((n) => <Link className="related-node" key={n} href={"/node/" + n}>{rawNameOf(c.taxonomy.nodes, n)}<Icon name="chevron" size={13} /></Link>)}
+          <Link className="related-node" href={"/node/" + item.node_id}>{nameOf(c.taxonomy.nodes, item.node_id)}<Icon name="chevron" size={13} /></Link>
+          {item.node_ids?.filter((n) => n !== item.node_id).map((n) => <Link className="related-node" key={n} href={"/node/" + n}>{nameOf(c.taxonomy.nodes, n)}<Icon name="chevron" size={13} /></Link>)}
         </div>}
         {item.tags?.length > 0 && <div className="tags">
           {item.tags.map((t) => <Link className="tag" key={t.domain_id + ":" + t.tag_id} href={queryPath("/resources", { domain: t.domain_id, tag: t.tag_id })}>#{t.name}</Link>)}
@@ -366,7 +399,7 @@ function Detail({ kind, item, params }) {
       <section className="rail-card">
         <h3>把经验留给下一位实践者</h3>
         <p>写清适用场景、环境与成本，也说说过程中踩过的坑。</p>
-        <Link className="text-button" href={queryPath("/publish", { domain: item.domain_id, node: item.node_id })}>发布方案或提问<Icon name="arrow" size={14} /></Link>
+        <Link className="text-button" href={queryPath("/publish", { domain: resolvedDomainId, node: item.node_id })}>发布方案或提问<Icon name="arrow" size={14} /></Link>
       </section>
     </aside>
   </div>;

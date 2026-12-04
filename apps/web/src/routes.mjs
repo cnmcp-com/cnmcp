@@ -6,16 +6,16 @@ const names = {
   node: "节点",
   topics: "方案讨论",
   resources: "资源库",
-  tutorials: "教程",
-  topic: "方案与讨论",
+  tutorials: "实战教程",
+  topic: "方案讨论",
   resource: "开源资源",
   u: "实践者主页",
   search: "搜索",
-  publish: "发布主题",
+  publish: "发布与提问",
   "publish-resource": "推荐资源",
-  me: "我的内容",
+  me: "个人中心",
   notifications: "通知",
-  settings: "设置",
+  settings: "账号设置",
   guide: "社区指南",
   login: "登录"
 };
@@ -37,8 +37,15 @@ async function routeData(url, load) {
   const c = context(url), { section, id, params: p } = c, taxonomy = await load("/v1/taxonomy");
   let data = null;
 
-  if (["topic", "resource"].includes(section)) {
-    data = await load(queryPath("/v1/" + section + "s/" + id, { page: p.page }));
+  if (section === "topic") {
+    data = await load(queryPath("/v1/topics/" + id, { page: p.page }));
+  }
+  if (section === "resource") {
+    const [detailData, related] = await Promise.all([
+      load(queryPath("/v1/resources/" + id, { page: p.page })),
+      loadOptional(load, "/v1/resources/" + id + "/discussions", null)
+    ]);
+    data = related ? { ...detailData, related_discussions: related.items || [] } : detailData;
   }
   if (section === "topics") {
     data = await load(queryPath("/v1/topics", { domain: p.domain, node: p.node, type: p.type, sort: p.sort, cursor: p.cursor }));
@@ -68,7 +75,7 @@ async function routeData(url, load) {
     const mode = p.mode || "all";
     const [topics, resources, pages, sidebar, feed] = await Promise.all([
       load(queryPath("/v1/topics", { domain, node: node?.id, sort: p.sort, limit: section === "home" ? 12 : 20 })),
-      load(queryPath("/v1/resources", { domain, node: node?.id, kind: p.kind, sort: p.sort === "new" ? "new" : "recommended", limit: p.view === "resources" ? 18 : 6, page: p.page })),
+      load(queryPath("/v1/resources", { domain, node: node?.id, kind: p.kind, sort: p.sort === "new" ? "new" : (section === "home" ? "star_growth" : "recommended"), limit: p.view === "resources" ? 18 : (section === "home" ? 6 : 10), page: p.page })),
       load("/v1/site-pages"),
       loadOptional(load, queryPath("/v1/sidebar", { domain }), { todayHot: [], waitingCount: 0 }),
       section === "home" ? loadOptional(load, queryPath("/v1/feed", { mode, domain, node: p.node, sort: p.sort === "hot" ? "hot" : "latest", page: p.page, limit: 20 }), null) : Promise.resolve(null)

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { MarkdownEditor } from "./markdown-editor.jsx";
 import { api } from "../lib/client.mjs";
 import {
-  Link, Icon, ResourceIcon, Alert, contentTypes, resourceKinds,
-  useCommunity, discussionDomainsFor, discussionNodesFor, nodesFor, useRemote, queryPath
+  Link, Icon, Breadcrumbs, ResourceIcon, Alert, allOrderedDomains, contentTypes, resourceKinds,
+  useCommunity, discussionDomainsFor, discussionNodesFor, orderedNodesFor, labelOf, useRemote, queryPath
 } from "./shared.jsx";
 
 const TOPIC_TEMPLATES = {
@@ -84,6 +84,7 @@ function Publish({ kind, params }) {
     (async () => {
       try {
         if (params.draft) {
+          if (!c.member) return;
           const d = await api("/me/drafts/" + params.draft);
           if (d.kind !== kind) throw new Error("草稿类型与当前发布页不符。");
           const p = JSON.parse(d.payload_json);
@@ -177,10 +178,15 @@ function Publish({ kind, params }) {
     finally { setBusy(false); }
   }
 
-  const domainOptions = resource || editingTopicId ? c.taxonomy.domains : discussionDomainsFor(c.taxonomy);
+  const domainOptions = resource || editingTopicId ? allOrderedDomains(c.taxonomy) : discussionDomainsFor(c.taxonomy);
   const nodeOptions = form.domainId
-    ? (resource || editingTopicId ? nodesFor(c.taxonomy, form.domainId) : discussionNodesFor(c.taxonomy, form.domainId))
+    ? (resource || editingTopicId ? orderedNodesFor(c.taxonomy, form.domainId) : discussionNodesFor(c.taxonomy, form.domainId))
     : [];
+
+  const crumbs = [
+    { label: "首页", href: "/" },
+    { label: editingTopicId ? "编辑主题" : resource ? "推荐开源资源" : "发布与提问", current: true }
+  ];
 
   if (done) {
     return <div className="success-screen">
@@ -194,20 +200,69 @@ function Publish({ kind, params }) {
     </div>;
   }
 
-  if (!c.ready || loading) return <p className="loading">正在加载发布表单…</p>;
-  if (!c.member) return <div className="empty"><h1>分享你的实战方案或开源发现</h1><p>使用 GitHub 登录后发布内容或保存草稿。</p><Alert message={c.memberError} /><Link className="button primary" href={c.login}>使用 GitHub 登录</Link></div>;
+  if (!c.ready || (c.member && loading)) return <p className="loading">正在加载发布表单…</p>;
+  if (!c.member) {
+    return <div className="page-grid publish-grid">
+      <div className="main-column publish-preview-card">
+        <Breadcrumbs items={crumbs} />
+        <div className="page-intro">
+          <div>
+            <h1>{resource ? "推荐开源资源" : "发布实战方案或提问求助"}</h1>
+            <p>{resource ? "提交 GitHub 仓库或 Hugging Face 项目链接，系统会自动同步 Star 趋势、语言与协议信息。" : "无论是分享可复现方案、工具横评，还是带着具体报错向同行求助，切换类型即可载入写作模板。"}</p>
+          </div>
+        </div>
+        <nav className="tabs">
+          <Link className={!resource ? "selected" : ""} href={queryPath("/publish", { domain: form.domainId || null, node: form.nodeId || null, type: form.contentType })}>方案与求助</Link>
+          <Link className={resource ? "selected" : ""} href={queryPath("/publish-resource", { domain: form.domainId || null, node: form.nodeId || null })}>推荐开源项目</Link>
+        </nav>
+        {!resource ? <div className="publish-guest-guide">
+          <div className="type-options">
+            {Object.entries(contentTypes).map(([k, label]) => <button key={k} type="button" className={"filter-chip" + (form.contentType === k ? " selected" : "")} aria-pressed={form.contentType === k} onClick={() => set("contentType", k)}>{label}</button>)}
+          </div>
+          <div className="guest-template-box">
+            <span className="guest-template-label">{"「" + (contentTypes[form.contentType] || "方案") + "」写作骨架预览"}</span>
+            <pre>{TOPIC_TEMPLATES[form.contentType] || "自由交流你在 AI 工具选型、接入或工程化落地中的思考与发现。"}</pre>
+          </div>
+        </div> : <div className="guest-template-box">
+          <span className="guest-template-label">推荐资源所需信息</span>
+          <ul>
+            <li><strong>项目链接：</strong>支持 HTTPS 的 GitHub 仓库或 Hugging Face 模型/Space/数据集地址</li>
+            <li><strong>一句话中文说明：</strong>用平实语言概括它解决什么问题（自动关联对应领域与节点）</li>
+            <li><strong>可选补充：</strong>实战用途、环境/显存/费用边界，以及「实战教程」等标签</li>
+          </ul>
+        </div>}
+        <Alert message={c.memberError} />
+        <div className="publish-guest-cta">
+          <a className="button primary" href={c.directGithubLogin || c.login}>{"使用 GitHub 登录后" + (resource ? "推荐项目" : "开始撰写")}<Icon name="arrow" size={14} /></a>
+          <span className="muted">支持云端保存草稿与粘贴上传 WebP 配图</span>
+        </div>
+      </div>
+      <aside className="right-rail">
+        <section className="rail-card">
+          <h3>遇到卡点欢迎直接发「求助」</h3>
+          <p>写清想实现的目标、已尝试的做法与关键报错信息，同行更容易直接给出可操作的建议。</p>
+        </section>
+        <section className="rail-card">
+          <h3>真实与边界同等重要</h3>
+          <p>不仅欢迎成功方案，也欢迎记录失败尝试、成本测算和踩坑边界。</p>
+          <Link className="text-button" href="/guide">查看社区指南<Icon name="arrow" size={14} /></Link>
+        </section>
+      </aside>
+    </div>;
+  }
 
   return <div className="page-grid publish-grid">
     <form className="main-column publish-form" onSubmit={submit} noValidate>
+      <Breadcrumbs items={crumbs} />
       <div className="page-intro">
         <div>
-          <h1>{editingTopicId ? "编辑主题" : resource ? "推荐开源资源" : "发布内容"}</h1>
-          <p>{resource ? "目前支持接入 GitHub 仓库与 Hugging Face 项目；归属教程节点或打上「教程」标签的资源会自动汇入教程栏目，同时保留在资源库中。" : "选择最贴近场景的主力讨论节点；切换类型可自动载入轻量写作骨架。"}</p>
+          <h1>{editingTopicId ? "编辑主题" : resource ? "推荐开源资源" : "发布与提问"}</h1>
+          <p>{resource ? "目前支持接入 GitHub 仓库与 Hugging Face 项目；归属教程节点或打上「教程」标签的资源会自动汇入教程栏目，同时保留在资源库中。" : "选择最贴近场景的讨论节点；切换内容类型可自动载入对应写作骨架。"}</p>
         </div>
       </div>
 
       <nav className="tabs">
-        <Link className={!resource ? "selected" : ""} href={queryPath("/publish", { domain: form.domainId, node: form.nodeId })}>方案与讨论</Link>
+        <Link className={!resource ? "selected" : ""} href={queryPath("/publish", { domain: form.domainId, node: form.nodeId })}>方案与求助</Link>
         <Link className={resource ? "selected" : ""} href={queryPath("/publish-resource", { domain: form.domainId, node: form.nodeId })}>推荐资源</Link>
       </nav>
 
@@ -216,14 +271,14 @@ function Publish({ kind, params }) {
           <label htmlFor="domain">所属领域 <b>*</b></label>
           <select id="domain" value={form.domainId} onChange={(e) => set("domainId", e.target.value)}>
             <option value="">选择一个领域</option>
-            {domainOptions.map((d) => <option key={d.id} value={d.id}>{resource ? d.name : (d.discussion_label || d.name)}</option>)}
+            {domainOptions.map((d) => <option key={d.id} value={d.id}>{labelOf(d)}</option>)}
           </select>
         </div>
         <div className="form-field">
           <label htmlFor="node">主题节点 <b>*</b></label>
           <select id="node" value={form.nodeId} disabled={!form.domainId} onChange={(e) => set("nodeId", e.target.value)}>
             <option value="">选择具体节点</option>
-            {nodeOptions.map((n) => <option key={n.id} value={n.id}>{resource ? n.name : (n.discussion_label || n.name)}</option>)}
+            {nodeOptions.map((n) => <option key={n.id} value={n.id}>{labelOf(n)}</option>)}
           </select>
         </div>
       </div>
